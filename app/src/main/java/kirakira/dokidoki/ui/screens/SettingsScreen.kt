@@ -12,7 +12,10 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,15 +26,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import kirakira.dokidoki.data.AuxType
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.InputEncoding
@@ -39,7 +40,6 @@ import kirakira.dokidoki.data.OutputDelimiter
 import kirakira.dokidoki.data.ProcessMode
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.data.ToneMode
-import kirakira.dokidoki.ui.components.DialogAction
 import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.components.DictTopBar
@@ -47,12 +47,15 @@ import kirakira.dokidoki.ui.components.DropdownAnchor
 import kirakira.dokidoki.ui.components.captureDropdownAnchor
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.theme.DictTheme
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.SwitchDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
 
 enum class SettingsMenu { THEME, AUX_TYPE, TONE, OUTPUT_DELIMITER, INPUT_ENCODING, EXPORT_CONFLICT }
@@ -78,7 +81,6 @@ fun SettingsScreen(
     val p = DictTheme.palette
     val auxAnchor = remember { DropdownAnchor() }
     val toneAnchor = remember { DropdownAnchor() }
-    val delimiterAnchor = remember { DropdownAnchor() }
     val encodingAnchor = remember { DropdownAnchor() }
     val exportConflictAnchor = remember { DropdownAnchor() }
     var columnsDialog by remember { mutableStateOf(false) }
@@ -98,7 +100,7 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(52.dp),
         ) {
             SettingsRow(
-                title = "自定义特殊格式",
+                title = "特殊词库格式配置",
                 value = "${state.specialProfiles.size} 个",
                 valueColor = p.accent,
                 upDownArrow = false,
@@ -106,7 +108,7 @@ fun SettingsScreen(
                 onClick = onOpenSpecialFormats,
             )
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         DictCard(
             modifier = Modifier
                 .fillMaxWidth()
@@ -158,7 +160,7 @@ fun SettingsScreen(
                     onSwitch = onReplacePinyin,
                 )
                 SettingsRow(
-                    title = "补充权重",
+                    title = "权重",
                     value = state.weight.toString(),
                     upDownArrow = false,
                     last = true,
@@ -187,13 +189,8 @@ fun SettingsScreen(
                 )
                 SettingsRow(
                     title = "输出分隔符",
-                    value = state.outputDelimiter.label,
-                    valueColor = p.accent,
-                    holdDownState = openedMenu == SettingsMenu.OUTPUT_DELIMITER,
-                    modifier = Modifier.captureDropdownAnchor(delimiterAnchor),
-                    onClick = {
-                        onOpenMenu(SettingsMenu.OUTPUT_DELIMITER, delimiterAnchor.bounds())
-                    },
+                    value = "Tab",
+                    valueColor = p.text2,
                 )
                 SettingsRow(
                     title = "输入编码",
@@ -438,50 +435,40 @@ internal fun DictSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
 @Composable
 private fun ColumnsDialog(word: Int, pinyin: Int, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
     val p = DictTheme.palette
-    var wordText by remember(word) { mutableStateOf(word.toString()) }
-    var pinyinText by remember(pinyin) { mutableStateOf(pinyin.toString()) }
-    val w = wordText.toIntOrNull()
-    val py = pinyinText.toIntOrNull()
+    val wordState = rememberTextFieldState(initialText = word.toString())
+    val pinyinState = rememberTextFieldState(initialText = pinyin.toString())
+    val w = wordState.text.toString().toIntOrNull()
+    val py = pinyinState.text.toString().toIntOrNull()
     val valid = w != null && py != null && w in 1..128 && py in 1..128 && w != py
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .width(300.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(p.popup)
-                .padding(20.dp),
+
+    OverlayDialog(
+        show = true,
+        title = "词语列 / 拼音列",
+        onDismissRequest = onDismiss,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("词语列 / 拼音列", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text)
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("词语列", fontSize = 12.sp, color = p.text2)
-                    Spacer(Modifier.height(6.dp))
-                    NumberField(wordText) { wordText = it }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("拼音列", fontSize = 12.sp, color = p.text2)
-                    Spacer(Modifier.height(6.dp))
-                    NumberField(pinyinText) { pinyinText = it }
-                }
-            }
-            if (!valid) {
-                Text("请输入 1–128 范围内的两个不同列号", fontSize = 11.sp, color = p.accent)
-                Spacer(Modifier.height(8.dp))
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                DialogAction("取消", p.text2, onClick = onDismiss)
-                Spacer(Modifier.width(12.dp))
-                DialogAction(
-                    label = "确定",
-                    color = if (valid) p.accent else p.text3,
-                    enabled = valid,
-                    bold = true,
-                ) { onConfirm(w!!, py!!) }
-            }
+            MiuixNumberField("词语列", wordState, Modifier.weight(1f))
+            MiuixNumberField("拼音列", pinyinState, Modifier.weight(1f))
+        }
+        if (!valid) {
+            Spacer(Modifier.height(8.dp))
+            Text("请输入 1–128 范围内的两个不同列号", fontSize = 11.sp, color = p.accent)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(text = "取消", onClick = onDismiss)
+            Spacer(Modifier.width(12.dp))
+            TextButton(
+                text = "确定",
+                enabled = valid,
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                onClick = { onConfirm(w!!, py!!) },
+            )
         }
     }
 }
@@ -489,59 +476,54 @@ private fun ColumnsDialog(word: Int, pinyin: Int, onDismiss: () -> Unit, onConfi
 @Composable
 private fun WeightDialog(weight: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
     val p = DictTheme.palette
-    var text by remember(weight) { mutableStateOf(weight.toString()) }
-    val value = text.toIntOrNull()
+    val weightState = rememberTextFieldState(initialText = weight.toString())
+    val value = weightState.text.toString().toIntOrNull()
     val valid = value != null && value in 1..999999
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .width(300.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(p.popup)
-                .padding(20.dp),
+
+    OverlayDialog(
+        show = true,
+        title = "权重",
+        onDismissRequest = onDismiss,
+    ) {
+        MiuixNumberField("权重", weightState, Modifier.fillMaxWidth(), maxDigits = 6)
+        if (!valid) {
+            Spacer(Modifier.height(8.dp))
+            Text("请输入 1–999999 的整数", fontSize = 11.sp, color = p.accent)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalArrangement = Arrangement.End,
         ) {
-            Text("补充权重", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text)
-            Spacer(Modifier.height(16.dp))
-            NumberField(text, maxDigits = 6) { text = it }
-            if (!valid) {
-                Spacer(Modifier.height(8.dp))
-                Text("请输入 1–999999 的整数", fontSize = 11.sp, color = p.accent)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                DialogAction("取消", p.text2, onClick = onDismiss)
-                Spacer(Modifier.width(12.dp))
-                DialogAction(
-                    label = "确定",
-                    color = if (valid) p.accent else p.text3,
-                    enabled = valid,
-                    bold = true,
-                ) { onConfirm(value!!) }
-            }
+            TextButton(text = "取消", onClick = onDismiss)
+            Spacer(Modifier.width(12.dp))
+            TextButton(
+                text = "确定",
+                enabled = valid,
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                onClick = { onConfirm(value!!) },
+            )
         }
     }
 }
 
 @Composable
-private fun NumberField(value: String, maxDigits: Int = 3, onChange: (String) -> Unit) {
-    val p = DictTheme.palette
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(p.card2)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        BasicTextField(
-            value = value,
-            onValueChange = { text -> if (text.all { it.isDigit() } && text.length <= maxDigits) onChange(text) },
-            singleLine = true,
-            textStyle = TextStyle(fontSize = 15.sp, color = p.text),
-            cursorBrush = SolidColor(p.accent),
-        )
-    }
+private fun MiuixNumberField(
+    label: String,
+    state: androidx.compose.foundation.text.input.TextFieldState,
+    modifier: Modifier = Modifier,
+    maxDigits: Int = 3,
+) {
+    TextField(
+        state = state,
+        label = label,
+        useLabelAsPlaceholder = true,
+        inputTransformation = InputTransformation {
+            if (asCharSequence().length > maxDigits || asCharSequence().any { !it.isDigit() }) {
+                revertAllChanges()
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        modifier = modifier,
+    )
 }

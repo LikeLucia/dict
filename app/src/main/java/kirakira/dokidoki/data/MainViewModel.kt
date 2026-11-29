@@ -1044,7 +1044,7 @@ class MainViewModel(
         replaceAux = state.replaceAux,
         replacePinyin = state.replacePinyin,
         tone = state.tone,
-        outputDelimiter = state.outputDelimiter,
+        outputDelimiter = OutputDelimiter.TAB,
         inputEncoding = state.inputEncoding,
         wordColumn = state.wordColumn,
         pinyinColumn = state.pinyinColumn,
