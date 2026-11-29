@@ -36,7 +36,9 @@ on:
         default: ksm
         type: string
   push:
-    branches: [main]
+    branches:
+      - main
+      - feature/special-dictionary-profiles
     # 版本号回写只改 version.properties，不触发新的构建，避免自我循环。
     paths-ignore:
       - version.properties
@@ -52,7 +54,8 @@ jobs:
   build-signed:
     if: >-
       github.actor != 'github-actions[bot]' &&
-      github.ref == 'refs/heads/main'
+      (github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/feature/special-dictionary-profiles')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
