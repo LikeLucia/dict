@@ -256,7 +256,7 @@ private fun SpecialFormatDialog(
             Text("自定义特殊格式", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text)
             Spacer(Modifier.height(8.dp))
             SpecialFormatInput("格式名称", name) { name = it }
-            Text("文件名关键字适用于 ZIP；头部标记适用于 Rime YAML 文本。", fontSize = 10.5.sp, color = p.text2)
+            Text("文件名规则匹配 ZIP 时整包使用该格式；头部标记匹配 Rime YAML 文本。ZIP 内混有多种格式时请分别导入。", fontSize = 10.5.sp, color = p.text2)
             Spacer(Modifier.height(8.dp))
             SegmentSlider(
                 items = SpecialFormatMatchMode.entries.map { it.label },
