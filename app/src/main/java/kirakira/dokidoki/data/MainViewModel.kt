@@ -31,6 +31,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.BufferedOutputStream
 import java.util.UUID
+import java.nio.charset.Charset
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
 import kotlin.coroutines.coroutineContext
@@ -113,8 +114,6 @@ class MainViewModel(
                         exportDirectoryName = saved.exportDirectoryName,
                         exportConflictMode = saved.exportConflictMode,
                         blurBars = saved.blurBars,
-                        specialMode = saved.specialMode,
-                        selectedSpecialProfileId = saved.selectedSpecialProfileId,
                         specialProfiles = saved.specialProfiles,
                     )
                 }
@@ -477,22 +476,25 @@ class MainViewModel(
         viewModelScope.launch { themeStore.setColumns(word, pinyin) }
     }
 
-    fun setSpecialMode(enabled: Boolean) {
-        _state.update { it.copy(specialMode = enabled) }
-        viewModelScope.launch { themeStore.setSpecialMode(enabled) }
-    }
-
-    fun setSelectedSpecialProfile(id: String) {
-        if (_state.value.specialProfiles.none { it.id == id }) return
-        _state.update { it.copy(selectedSpecialProfileId = id) }
-        viewModelScope.launch { themeStore.setSelectedSpecialProfile(id) }
-    }
-
     fun saveSpecialFormat(format: SpecialDictionaryFormat) {
+        if (!format.isValid()) return
         val current = _state.value.specialProfiles
-        if (current.none { it.id == format.id }) return
-        val updated = current.map { if (it.id == format.id) format else it }
-        _state.update { it.copy(specialProfiles = updated) }
+        val updated = if (current.any { it.id == format.id }) {
+            current.map { if (it.id == format.id) format else it }
+        } else {
+            if (current.size >= 32) {
+                _state.update { it.copy(message = "最多保存 32 个特殊格式") }
+                return
+            }
+            current + format
+        }
+        _state.update { it.copy(specialProfiles = updated, message = "特殊格式已保存") }
+        viewModelScope.launch { themeStore.setSpecialProfiles(updated) }
+    }
+
+    fun removeSpecialFormat(id: String) {
+        val updated = _state.value.specialProfiles.filterNot { it.id == id }
+        _state.update { it.copy(specialProfiles = updated, message = "已删除特殊格式") }
         viewModelScope.launch { themeStore.setSpecialProfiles(updated) }
     }
 
@@ -564,12 +566,10 @@ class MainViewModel(
 
     private data class ImportedFile(val file: DictFile, val input: InputFile)
 
-    fun importFiles(
-        resolver: ContentResolver,
-        uris: List<Uri>,
-        specialFormat: SpecialDictionaryFormat? = null,
-    ) {
+    fun importFiles(resolver: ContentResolver, uris: List<Uri>) {
         if (uris.isEmpty()) return
+        val formatSnapshot = _state.value.specialProfiles.toList()
+        val encodingSnapshot = _state.value.inputEncoding
         viewModelScope.launch {
             sessionRestoreJob.join()
             val importedArtifacts = mutableListOf<ImportedFile>()
@@ -617,7 +617,7 @@ class MainViewModel(
                                     sizeBytes = target.length(),
                                     uri = uri.toString(),
                                     modifiedAt = queryModified(resolver, uri),
-                                    specialFormat = specialFormat,
+                                    specialFormat = detectSpecialFormat(name, target, formatSnapshot, encodingSnapshot),
                                 )
                                 ImportedFile(dictFile, inputFile).also { imported ->
                                     importedArtifacts.add(imported)
@@ -652,7 +652,13 @@ class MainViewModel(
                         selectedFileIds = emptySet(),
                         processedLines = resultsByFile.values.sumOf { r -> r.totalLines },
                         processedPinyin = resultsByFile.values.sumOf { r -> r.pinyinAdded },
-                        message = "已导入 " + files.size + " 个文件，开始排队处理",
+                        message = buildString {
+                            append("已导入 ").append(files.size).append(" 个文件，开始排队处理")
+                            if (importFailures.isNotEmpty()) {
+                                append("；另有 ").append(importFailures.size).append(" 个未导入：")
+                                append(importFailures.first().take(80))
+                            }
+                        },
                     )
                 }
                 if (!persistSession()) throw IllegalStateException("本地记录未能保存，已回滚导入临时文件")
@@ -1333,6 +1339,83 @@ class MainViewModel(
     }
 
     fun clearLibraryFocus() = _state.update { it.copy(libraryFocusId = null) }
+
+    private fun detectSpecialFormat(
+        fileName: String,
+        file: File,
+        formats: List<SpecialDictionaryFormat>,
+        encoding: InputEncoding,
+    ): SpecialDictionaryFormat? {
+        val matches = formats.filter { format ->
+            when (format.matchMode) {
+                SpecialFormatMatchMode.FILE_NAME -> fileName.contains(format.matchText.trim(), ignoreCase = true)
+                SpecialFormatMatchMode.HEADER -> !fileName.endsWith(".zip", ignoreCase = true) &&
+                    containsRimeHeaderMarker(file, format.matchText.trim(), encoding)
+            }
+        }
+        if (matches.size > 1) {
+            throw IllegalArgumentException("多个自定义格式匹配文件名/头部，请调整识别标记")
+        }
+        return matches.singleOrNull()
+    }
+
+    /** 只扫描 Rime 文本头部，最多 2 MiB；ZIP 需用文件名关键字识别。 */
+    private fun containsRimeHeaderMarker(file: File, marker: String, encoding: InputEncoding): Boolean {
+        if (marker.isEmpty()) return false
+        val header = StringBuilder()
+        val line = StringBuilder()
+        var inHeader = false
+        var found = false
+        var ended = false
+        var consumed = 0
+        var previousWasCr = false
+        val maxChars = 2 * 1024 * 1024
+        val maxLineChars = 256 * 1024
+
+        fun acceptLine() {
+            val raw = line.toString()
+            line.setLength(0)
+            val normalized = raw.removePrefix("\uFEFF").trim()
+            if (!inHeader) {
+                if (normalized == "---") {
+                    inHeader = true
+                    header.append(raw).append('\n')
+                }
+            } else if (normalized == "..." || normalized.startsWith("... #")) {
+                ended = true
+            } else {
+                header.append(raw).append('\n')
+                if (header.indexOf(marker) >= 0) found = true
+            }
+        }
+
+        file.bufferedReader(Charset.forName(encoding.engineValue)).use { reader ->
+            while (consumed < maxChars && !found && !ended) {
+                val value = reader.read()
+                if (value < 0) {
+                    if (line.isNotEmpty()) acceptLine()
+                    break
+                }
+                consumed++
+                when (val ch = value.toChar()) {
+                    '\r' -> {
+                        acceptLine()
+                        previousWasCr = true
+                    }
+                    '\n' -> {
+                        if (!previousWasCr) acceptLine()
+                        previousWasCr = false
+                    }
+                    else -> {
+                        previousWasCr = false
+                        if (line.length >= maxLineChars) return false
+                        line.append(ch)
+                    }
+                }
+            }
+        }
+        return found
+    }
 
     private fun queryModified(resolver: ContentResolver, uri: Uri): Long {
         val projection = arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED)

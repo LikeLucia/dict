@@ -35,13 +35,11 @@ data class SavedSettings(
     val exportConflictMode: ExportConflictMode = ExportConflictMode.RENAME,
     /** 顶栏/轨道是否走玻璃材质。默认关闭，与 c001apk 的 blurBars 默认值一致。 */
     val blurBars: Boolean = false,
-    val specialMode: Boolean = false,
-    val selectedSpecialProfileId: String = "saya",
-    val specialProfiles: List<SpecialDictionaryFormat> = defaultSpecialDictionaryFormats,
+    val specialProfiles: List<SpecialDictionaryFormat> = emptyList(),
 )
 
 private fun decodeSpecialFormats(raw: String?): List<SpecialDictionaryFormat> {
-    if (raw.isNullOrBlank()) return defaultSpecialDictionaryFormats
+    if (raw.isNullOrBlank()) return emptyList()
     val decoded = runCatching {
         val array = JSONArray(raw)
         buildList {
@@ -50,7 +48,7 @@ private fun decodeSpecialFormats(raw: String?): List<SpecialDictionaryFormat> {
             }
         }
     }.getOrDefault(emptyList())
-    return decoded.ifEmpty { defaultSpecialDictionaryFormats }
+    return decoded.filter { it.isValid() }.distinctBy { it.id }.take(32)
 }
 
 data class ThemeSnapshot(
@@ -78,8 +76,6 @@ class ThemeStore(private val context: Context) {
     private val exportDirectoryNameKey = stringPreferencesKey("export_directory_name")
     private val exportConflictModeKey = stringPreferencesKey("export_conflict_mode")
     private val blurBarsKey = booleanPreferencesKey("blur_bars")
-    private val specialModeKey = booleanPreferencesKey("special_mode")
-    private val selectedSpecialProfileKey = stringPreferencesKey("selected_special_profile")
     private val specialProfilesKey = stringPreferencesKey("special_profiles")
 
     val snapshot: Flow<ThemeSnapshot> = context.settingsDataStore.data.map { prefs ->
@@ -120,10 +116,6 @@ class ThemeStore(private val context: Context) {
         exportConflictMode = ExportConflictMode.entries.firstOrNull { it.name == this[exportConflictModeKey] }
             ?: ExportConflictMode.RENAME,
         blurBars = this[blurBarsKey] ?: false,
-        specialMode = this[specialModeKey] ?: false,
-        selectedSpecialProfileId = this[selectedSpecialProfileKey]?.takeIf { id ->
-            decodeSpecialFormats(this[specialProfilesKey]).any { it.id == id }
-        } ?: "saya",
         specialProfiles = decodeSpecialFormats(this[specialProfilesKey]),
     )
 
@@ -168,14 +160,6 @@ class ThemeStore(private val context: Context) {
             it[wordColumnKey] = word
             it[pinyinColumnKey] = pinyin
         }
-    }
-
-    suspend fun setSpecialMode(enabled: Boolean) {
-        context.settingsDataStore.edit { it[specialModeKey] = enabled }
-    }
-
-    suspend fun setSelectedSpecialProfile(id: String) {
-        context.settingsDataStore.edit { it[selectedSpecialProfileKey] = id }
     }
 
     suspend fun setSpecialProfiles(profiles: List<SpecialDictionaryFormat>) {

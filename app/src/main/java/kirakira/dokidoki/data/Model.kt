@@ -10,22 +10,40 @@ enum class ProcessMode(val title: String, val subtitle: String, val engineValue:
     AUX_STRIP("仅删辅助码", "保留已有拼音，仅删除其中的辅助码", "strip"),
 }
 
+enum class SpecialFormatMatchMode(val label: String) {
+    FILE_NAME("文件名包含"),
+    HEADER("头部包含"),
+}
+
 data class SpecialDictionaryFormat(
     val id: String,
     val name: String,
-    /** 字段分隔符；Tab、空格及自定义多字符分隔符均按原样保存。 */
+    val matchMode: SpecialFormatMatchMode,
+    val matchText: String,
+    /** 字段分隔符；Tab 和任意自定义多字符分隔符均按原样保存。 */
     val fieldDelimiter: String,
-    /** 1-based 列号。除编码列外的字段（包括 weight）始终原样保留。 */
+    /** 1-based 列号；拼音列改写以外的字段（包括 weight）原样保留。 */
     val wordColumn: Int,
     val codeColumn: Int,
-    /** 编码列内音节/编码项的分隔符。 */
+    /** 编码列内的音节/编码项分隔符。 */
     val pinyinSeparator: String,
     /** 拼音与辅助码之间的分隔符；为空表示没有辅助码部分。 */
     val auxiliarySeparator: String,
 ) {
+    fun isValid(): Boolean =
+        id.isNotBlank() && name.isNotBlank() && matchText.isNotBlank() &&
+            fieldDelimiter.isNotEmpty() && pinyinSeparator.isNotEmpty() &&
+            wordColumn in 1..128 && codeColumn in 1..128 && wordColumn != codeColumn &&
+            listOf(name, matchText, fieldDelimiter, pinyinSeparator, auxiliarySeparator)
+                .all { it.length <= 256 && '\n' !in it && '\r' !in it } &&
+            listOf(fieldDelimiter, pinyinSeparator, auxiliarySeparator)
+                .all { it.length <= 16 && '\n' !in it && '\r' !in it }
+
     fun toJsonObject(): JSONObject = JSONObject()
         .put("id", id)
         .put("name", name)
+        .put("matchMode", matchMode.name)
+        .put("matchText", matchText)
         .put("fieldDelimiter", fieldDelimiter)
         .put("wordColumn", wordColumn)
         .put("codeColumn", codeColumn)
@@ -35,28 +53,21 @@ data class SpecialDictionaryFormat(
     companion object {
         fun fromJsonObject(json: JSONObject): SpecialDictionaryFormat? {
             val id = json.optString("id").takeIf { it.isNotBlank() } ?: return null
-            val fieldDelimiter = json.optString("fieldDelimiter", "\t").takeIf { it.isNotEmpty() } ?: return null
-            val pinyinSeparator = json.optString("pinyinSeparator", "'").takeIf { it.isNotEmpty() } ?: return null
-            val wordColumn = json.optInt("wordColumn", 1)
-            val codeColumn = json.optInt("codeColumn", 2)
-            if (wordColumn !in 1..128 || codeColumn !in 1..128 || wordColumn == codeColumn) return null
+            val matchMode = runCatching { SpecialFormatMatchMode.valueOf(json.optString("matchMode")) }.getOrNull() ?: return null
             return SpecialDictionaryFormat(
                 id = id,
-                name = json.optString("name", id).ifBlank { id },
-                fieldDelimiter = fieldDelimiter,
-                wordColumn = wordColumn,
-                codeColumn = codeColumn,
-                pinyinSeparator = pinyinSeparator,
+                name = json.optString("name"),
+                matchMode = matchMode,
+                matchText = json.optString("matchText"),
+                fieldDelimiter = json.optString("fieldDelimiter"),
+                wordColumn = json.optInt("wordColumn", 1),
+                codeColumn = json.optInt("codeColumn", 2),
+                pinyinSeparator = json.optString("pinyinSeparator"),
                 auxiliarySeparator = json.optString("auxiliarySeparator", ""),
-            )
+            ).takeIf { it.isValid() }
         }
     }
 }
-
-val defaultSpecialDictionaryFormats = listOf(
-    SpecialDictionaryFormat("saya", "Saya · sort: original", "\t", 1, 2, "'", ";"),
-    SpecialDictionaryFormat("lock", "Lock · by_weight", "\t", 1, 2, " ", ";"),
-)
 
 enum class AuxType(val label: String, val key: String) {
     YUANMO("渊默码", "yuanmo"),
@@ -270,9 +281,7 @@ data class DictUiState(
     /** 是否启用玻璃材质（顶栏与分类轨道）。Android 13 以下无效。 */
     val blurBars: Boolean = false,
     val processMode: ProcessMode = ProcessMode.PINYIN_AND_AUX,
-    val specialMode: Boolean = false,
-    val selectedSpecialProfileId: String = "saya",
-    val specialProfiles: List<SpecialDictionaryFormat> = defaultSpecialDictionaryFormats,
+    val specialProfiles: List<SpecialDictionaryFormat> = emptyList(),
     val auxType: AuxType = AuxType.KIRAKIRA,
     val auxSeparator: String = ";",
     val replaceAux: Boolean = true,
