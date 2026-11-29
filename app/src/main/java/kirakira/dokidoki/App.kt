@@ -62,6 +62,7 @@ import kirakira.dokidoki.data.InputEncoding
 import kirakira.dokidoki.data.OutputDelimiter
 import kirakira.dokidoki.data.ToneMode
 import kirakira.dokidoki.data.MainViewModel
+import kirakira.dokidoki.data.SpecialDictionaryFormat
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.ui.components.DictBottomBar
 import kirakira.dokidoki.ui.components.DropdownOverlay
@@ -71,6 +72,8 @@ import kirakira.dokidoki.ui.components.LocalBottomBarBackdrop
 import kirakira.dokidoki.ui.components.LocalPageActive
 import kirakira.dokidoki.ui.components.rememberBarBackdrop
 import kirakira.dokidoki.ui.screens.ThemeSettingsScreen
+import kirakira.dokidoki.ui.screens.SpecialFormatsScreen
+import kirakira.dokidoki.ui.screens.SpecialFormatEditScreen
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.screens.AboutScreen
 import kirakira.dokidoki.ui.screens.AmbiguityDetailScreen
@@ -92,6 +95,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.sqrt
+import java.util.UUID
 
 private const val MIUIX_DETAIL_DURATION = 500
 
@@ -172,6 +176,8 @@ fun DictApp(viewModel: MainViewModel) {
         var detailFileId by remember { mutableStateOf<String?>(null) }
         var aboutOpen by remember { mutableStateOf(false) }
         var themeSettingsOpen by remember { mutableStateOf(false) }
+        var specialFormatsOpen by remember { mutableStateOf(false) }
+        var specialFormatEdit by remember { mutableStateOf<SpecialDictionaryFormat?>(null) }
         var sourceLicensesOpen by remember { mutableStateOf(false) }
         val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             viewModel.importFiles(context.contentResolver, uris)
@@ -227,6 +233,8 @@ fun DictApp(viewModel: MainViewModel) {
                 aboutOpen = false
                 sourceLicensesOpen = false
                 themeSettingsOpen = false
+                specialFormatsOpen = false
+                specialFormatEdit = null
             }
         }
         LaunchedEffect(aboutOpen) {
@@ -243,7 +251,9 @@ fun DictApp(viewModel: MainViewModel) {
         BackHandler(enabled = dropdown == null && state.selectionMode) { viewModel.clearSelection() }
         BackHandler(enabled = dropdown == null && !state.selectionMode && state.selectedTab != 0) { viewModel.selectTab(0) }
         BackHandler(enabled = detailVisible) { detailFileId = null }
-        BackHandler(enabled = themeSettingsOpen) { themeSettingsOpen = false }
+        BackHandler(enabled = specialFormatEdit != null) { specialFormatEdit = null }
+        BackHandler(enabled = specialFormatEdit == null && specialFormatsOpen) { specialFormatsOpen = false }
+        BackHandler(enabled = themeSettingsOpen && !specialFormatsOpen) { themeSettingsOpen = false }
         BackHandler(enabled = sourceLicensesOpen) { sourceLicensesOpen = false }
         BackHandler(enabled = !sourceLicensesOpen && aboutOpen) { aboutOpen = false }
         val aboutVisible = aboutOpen && state.selectedTab == 3
@@ -271,7 +281,7 @@ fun DictApp(viewModel: MainViewModel) {
                                 base = {
                                     Box(Modifier.fillMaxSize()) {
                                       MiuixDetailHost(
-                                        visible = themeSettingsOpen,
+                                        visible = themeSettingsOpen || specialFormatsOpen,
                                         dismissImmediately = state.selectedTab != 3,
                                         base = {
                                         Box(Modifier.fillMaxSize()) {
@@ -296,8 +306,6 @@ fun DictApp(viewModel: MainViewModel) {
                                                     0 -> HomeScreen(
                                                         state = state,
                                                         onSelectMode = viewModel::setProcessMode,
-                                                        onSaveSpecialFormat = viewModel::saveSpecialFormat,
-                                                        onRemoveSpecialFormat = viewModel::removeSpecialFormat,
                                                         onStart = { viewModel.startProcessing() },
                                                         onImport = { openLauncher.launch(arrayOf("*/*")) },
                                                         onOpenFile = viewModel::openLibraryFile,
@@ -394,6 +402,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                         },
                                                         onAbout = { aboutOpen = true },
                                                         onOpenThemeSettings = { themeSettingsOpen = true },
+                                                        onOpenSpecialFormats = { specialFormatsOpen = true },
                                                         bottomPadding = bottomPadding,
                                                     )
                                                 }
@@ -432,23 +441,56 @@ fun DictApp(viewModel: MainViewModel) {
                                         },
                                         detail = {
                                             FullScreenContentPage {
-                                                ThemeSettingsScreen(
-                                                    state = state,
-                                                    openedMenu = currentMenu,
-                                                    onOpenMenu = { menu, anchor ->
-                                                        dropdown = DropdownSpec(
-                                                            anchor = anchor,
-                                                            items = ThemeMode.entries.map { it.label },
-                                                            selectedIndex = state.themeMode.ordinal,
-                                                            key = menu.name,
-                                                            alignToAnchorRight = true,
-                                                            endInset = 20.dp,
-                                                            verticalInset = 6.dp,
-                                                        )
+                                                MiuixDetailHost(
+                                                    visible = specialFormatEdit != null,
+                                                    dismissImmediately = !specialFormatsOpen,
+                                                    base = {
+                                                        if (specialFormatsOpen) {
+                                                            SpecialFormatsScreen(
+                                                                state = state,
+                                                                onBack = { specialFormatsOpen = false },
+                                                                onAdd = {
+                                                                    specialFormatEdit = SpecialDictionaryFormat(
+                                                                        id = UUID.randomUUID().toString(), name = "", fileNameMatch = "", headerName = "",
+                                                                        wordColumn = 1, codeColumn = 2, pinyinSeparator = "'", auxiliarySeparator = "", weight = "",
+                                                                    )
+                                                                },
+                                                                onEdit = { specialFormatEdit = it },
+                                                                onDelete = viewModel::removeSpecialFormat,
+                                                            )
+                                                        } else {
+                                                            ThemeSettingsScreen(
+                                                                state = state,
+                                                                openedMenu = currentMenu,
+                                                                onOpenMenu = { menu, anchor ->
+                                                                    dropdown = DropdownSpec(
+                                                                        anchor = anchor,
+                                                                        items = ThemeMode.entries.map { it.label },
+                                                                        selectedIndex = state.themeMode.ordinal,
+                                                                        key = menu.name,
+                                                                        alignToAnchorRight = true,
+                                                                        endInset = 20.dp,
+                                                                        verticalInset = 6.dp,
+                                                                    )
+                                                                },
+                                                                onBack = { themeSettingsOpen = false },
+                                                                onSelectTheme = viewModel::setThemeMode,
+                                                                onToggleBlur = viewModel::setBlurBars,
+                                                            )
+                                                        }
                                                     },
-                                                    onBack = { themeSettingsOpen = false },
-                                                    onSelectTheme = viewModel::setThemeMode,
-                                                    onToggleBlur = viewModel::setBlurBars,
+                                                    detail = {
+                                                        specialFormatEdit?.let { format ->
+                                                            SpecialFormatEditScreen(
+                                                                format = format,
+                                                                onBack = { specialFormatEdit = null },
+                                                                onSave = { updated ->
+                                                                    viewModel.saveSpecialFormat(updated)
+                                                                    specialFormatEdit = null
+                                                                },
+                                                            )
+                                                        }
+                                                    },
                                                 )
                                             }
                                         },

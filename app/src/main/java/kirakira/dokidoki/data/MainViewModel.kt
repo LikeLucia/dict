@@ -1346,75 +1346,31 @@ class MainViewModel(
         formats: List<SpecialDictionaryFormat>,
         encoding: InputEncoding,
     ): SpecialDictionaryFormat? {
+        if (fileName.endsWith(".zip", ignoreCase = true)) return null
+        val headerName = readRimeHeaderName(file, encoding) ?: return null
         val matches = formats.filter { format ->
-            when (format.matchMode) {
-                SpecialFormatMatchMode.FILE_NAME -> fileName.contains(format.matchText.trim(), ignoreCase = true)
-                SpecialFormatMatchMode.HEADER -> !fileName.endsWith(".zip", ignoreCase = true) &&
-                    containsRimeHeaderMarker(file, format.matchText.trim(), encoding)
-            }
+            fileName.contains(format.fileNameMatch.trim(), ignoreCase = true) &&
+                headerName.equals(format.headerName.trim(), ignoreCase = true)
         }
-        if (matches.size > 1) {
-            throw IllegalArgumentException("多个自定义格式匹配文件名/头部，请调整识别标记")
-        }
+        if (matches.size > 1) throw IllegalArgumentException("多个特殊格式同时匹配，请调整文件名关键字或头部名")
         return matches.singleOrNull()
     }
 
-    /** 只扫描 Rime 文本头部，最多 2 MiB；ZIP 需用文件名关键字识别。 */
-    private fun containsRimeHeaderMarker(file: File, marker: String, encoding: InputEncoding): Boolean {
-        if (marker.isEmpty()) return false
-        val header = StringBuilder()
-        val line = StringBuilder()
-        var inHeader = false
-        var found = false
-        var ended = false
+    private fun readRimeHeaderName(file: File, encoding: InputEncoding): String? {
         var consumed = 0
-        var previousWasCr = false
-        val maxChars = 2 * 1024 * 1024
-        val maxLineChars = 256 * 1024
-
-        fun acceptLine() {
-            val raw = line.toString()
-            line.setLength(0)
-            val normalized = raw.removePrefix("\uFEFF").trim()
-            if (!inHeader) {
-                if (normalized == "---") {
-                    inHeader = true
-                    header.append(raw).append('\n')
-                }
-            } else if (normalized == "..." || normalized.startsWith("... #")) {
-                ended = true
-            } else {
-                header.append(raw).append('\n')
-                if (header.indexOf(marker) >= 0) found = true
-            }
-        }
-
+        var inHeader = false
         file.bufferedReader(Charset.forName(encoding.engineValue)).use { reader ->
-            while (consumed < maxChars && !found && !ended) {
-                val value = reader.read()
-                if (value < 0) {
-                    if (line.isNotEmpty()) acceptLine()
-                    break
-                }
-                consumed++
-                when (val ch = value.toChar()) {
-                    '\r' -> {
-                        acceptLine()
-                        previousWasCr = true
-                    }
-                    '\n' -> {
-                        if (!previousWasCr) acceptLine()
-                        previousWasCr = false
-                    }
-                    else -> {
-                        previousWasCr = false
-                        if (line.length >= maxLineChars) return false
-                        line.append(ch)
-                    }
-                }
+            while (consumed < 2 * 1024 * 1024) {
+                val line = reader.readLine() ?: break
+                consumed += line.length + 1
+                val normalized = line.removePrefix("\uFEFF").trim()
+                if (!inHeader) { if (normalized == "---") inHeader = true; continue }
+                if (normalized == "..." || normalized.startsWith("... #")) break
+                val match = Regex("^name\\s*:\\s*(.*?)\\s*$").find(line) ?: continue
+                return match.groupValues[1].trim().removeSurrounding("\"").removeSurrounding("'")
             }
         }
-        return found
+        return null
     }
 
     private fun queryModified(resolver: ContentResolver, uri: Uri): Long {

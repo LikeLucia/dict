@@ -71,6 +71,7 @@ fun SettingsScreen(
     onPickExportDirectory: () -> Unit,
     onAbout: () -> Unit,
     onOpenThemeSettings: () -> Unit,
+    onOpenSpecialFormats: () -> Unit,
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 150.dp,
 ) {
@@ -88,21 +89,23 @@ fun SettingsScreen(
 
         // 「主题设置」入口：右侧不显示当前值，点击进入二级页。
         DictCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .height(52.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(52.dp),
+        ) {
+            SettingsRow(title = "主题设置", value = "", upDownArrow = false, last = true, onClick = onOpenThemeSettings)
+        }
+        Spacer(Modifier.height(8.dp))
+        DictCard(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(52.dp),
         ) {
             SettingsRow(
-                title = "主题设置",
-                // 右侧不显示当前主题名；value 传空串只为保留右向导航箭头。
-                value = "",
+                title = "自定义特殊格式",
+                value = "${state.specialProfiles.size} 个",
+                valueColor = p.accent,
                 upDownArrow = false,
                 last = true,
-                onClick = onOpenThemeSettings,
+                onClick = onOpenSpecialFormats,
             )
         }
-
         Spacer(Modifier.height(14.dp))
         DictCard(
             modifier = Modifier

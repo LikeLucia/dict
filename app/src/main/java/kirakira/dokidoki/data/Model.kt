@@ -18,52 +18,35 @@ enum class SpecialFormatMatchMode(val label: String) {
 data class SpecialDictionaryFormat(
     val id: String,
     val name: String,
-    val matchMode: SpecialFormatMatchMode,
-    val matchText: String,
-    /** 字段分隔符；Tab 和任意自定义多字符分隔符均按原样保存。 */
-    val fieldDelimiter: String,
-    /** 1-based 列号；拼音列改写以外的字段（包括 weight）原样保留。 */
+    val fileNameMatch: String,
+    val headerName: String,
     val wordColumn: Int,
     val codeColumn: Int,
-    /** 编码列内的音节/编码项分隔符。 */
     val pinyinSeparator: String,
-    /** 拼音与辅助码之间的分隔符；为空表示没有辅助码部分。 */
     val auxiliarySeparator: String,
+    val weight: String = "",
 ) {
     fun isValid(): Boolean =
-        id.isNotBlank() && name.isNotBlank() && matchText.isNotBlank() &&
-            fieldDelimiter.isNotEmpty() && pinyinSeparator.isNotEmpty() &&
-            wordColumn in 1..128 && codeColumn in 1..128 && wordColumn != codeColumn &&
-            listOf(name, matchText, fieldDelimiter, pinyinSeparator, auxiliarySeparator)
+        id.isNotBlank() && name.isNotBlank() && fileNameMatch.isNotBlank() && headerName.isNotBlank() &&
+            pinyinSeparator.isNotEmpty() && wordColumn in 1..128 && codeColumn in 1..128 && wordColumn != codeColumn &&
+            listOf(name, fileNameMatch, headerName, pinyinSeparator, auxiliarySeparator, weight)
                 .all { it.length <= 256 && '\n' !in it && '\r' !in it } &&
-            listOf(fieldDelimiter, pinyinSeparator, auxiliarySeparator)
-                .all { it.length <= 16 && '\n' !in it && '\r' !in it }
+            listOf(pinyinSeparator, auxiliarySeparator).all { it.length <= 16 } &&
+            (weight.isBlank() || weight.toIntOrNull()?.let { it >= 0 } == true)
 
     fun toJsonObject(): JSONObject = JSONObject()
-        .put("id", id)
-        .put("name", name)
-        .put("matchMode", matchMode.name)
-        .put("matchText", matchText)
-        .put("fieldDelimiter", fieldDelimiter)
-        .put("wordColumn", wordColumn)
-        .put("codeColumn", codeColumn)
-        .put("pinyinSeparator", pinyinSeparator)
-        .put("auxiliarySeparator", auxiliarySeparator)
+        .put("id", id).put("name", name).put("fileNameMatch", fileNameMatch)
+        .put("headerName", headerName).put("wordColumn", wordColumn).put("codeColumn", codeColumn)
+        .put("pinyinSeparator", pinyinSeparator).put("auxiliarySeparator", auxiliarySeparator).put("weight", weight)
 
     companion object {
         fun fromJsonObject(json: JSONObject): SpecialDictionaryFormat? {
             val id = json.optString("id").takeIf { it.isNotBlank() } ?: return null
-            val matchMode = runCatching { SpecialFormatMatchMode.valueOf(json.optString("matchMode")) }.getOrNull() ?: return null
             return SpecialDictionaryFormat(
-                id = id,
-                name = json.optString("name"),
-                matchMode = matchMode,
-                matchText = json.optString("matchText"),
-                fieldDelimiter = json.optString("fieldDelimiter"),
-                wordColumn = json.optInt("wordColumn", 1),
-                codeColumn = json.optInt("codeColumn", 2),
-                pinyinSeparator = json.optString("pinyinSeparator"),
-                auxiliarySeparator = json.optString("auxiliarySeparator", ""),
+                id, json.optString("name"), json.optString("fileNameMatch"), json.optString("headerName"),
+                json.optInt("wordColumn", 1), json.optInt("codeColumn", 2),
+                json.optString("pinyinSeparator"), json.optString("auxiliarySeparator", ""),
+                json.optString("weight", ""),
             ).takeIf { it.isValid() }
         }
     }

@@ -308,6 +308,15 @@ function generateMixedCode(word,st,addAux,tokenSeparator="'"){
  }
  return parts.join(tokenSeparator);
 }
+function finishSpecialFields(fields,fmt){
+ const weight=String(fmt.weight||'').trim();
+ if(weight&&/^[1-9]\d*$/.test(weight)){
+  while(fields.length<3)fields.push('');
+  if(fields[2]===''||/^\d+(?:\.\d+)?$/.test(fields[2]))fields[2]=weight;
+  else fields.push(weight);
+ }
+ return fields.join(String.fromCharCode(9));
+}
 function specialConvertLine(raw,st){
  st.no++;
  const fmt=st.opt.specialFormat,t=raw.replace(/^\uFEFF/,'').trim();
@@ -315,7 +324,7 @@ function specialConvertLine(raw,st){
  if(st.specialPhase==='header'){if(/^\.\.\.(?:\s+#.*)?$/.test(t))st.specialPhase='body';return raw}
  if(!st.specialPhase){if(!t||t.startsWith('#'))return raw;if(t==='---'||/^%YAML\b/.test(t)){st.specialPhase='header';return raw}st.specialPhase='body'}
  if(!t||t.startsWith('#'))return raw;
- const fieldSeparator=String(fmt.fieldDelimiter||''),tokenSeparator=String(fmt.pinyinSeparator||''),auxiliarySeparator=String(fmt.auxiliarySeparator||'');
+ const fieldSeparator=String.fromCharCode(9),tokenSeparator=String(fmt.pinyinSeparator||''),auxiliarySeparator=String(fmt.auxiliarySeparator||'');
  const w=Number(fmt.wordColumn)-1,p=Number(fmt.codeColumn)-1;
  if(!fieldSeparator||!tokenSeparator)throw Error('特殊词库列分隔符和音节分隔符不能为空');
  if(!Number.isInteger(w)||!Number.isInteger(p)||w<0||p<0||w>=128||p>=128||w===p)throw Error('特殊词库词语列和编码列须为不同的 1–128 正整数');
@@ -330,7 +339,7 @@ function specialConvertLine(raw,st){
   if(!generated)return note(st,'未识别读音',raw);
   while(fields.length<=p)fields.push('');
   fields[p]=generated;st.coded++;st.pyAdded=(st.pyAdded||0)+1;
-  return fields.join(fieldSeparator);
+  return finishSpecialFields(fields,fmt)
  }
  const mixed=analyzeMixedCode(word,current,opt,tokenSeparator);
  if(!mixed)return note(st,'字音数量不匹配',raw);
@@ -349,7 +358,7 @@ function specialConvertLine(raw,st){
  }
  if(output===current)return note(st,'拼音无需变更',raw);
  fields[p]=output;st.coded++;st.pyReplaced=(st.pyReplaced||0)+1;st.pyAdded=(st.pyAdded||0)+1;
- return fields.join(fieldSeparator);
+ return finishSpecialFields(fields,fmt)
 }
 function replaceMixedPinyinInRow(raw,st,row,w,p,addAux,replaceAux){
  const o=st.opt,spans=row.spans,word=(row.fields[w]||'').replace(/^\uFEFF/,'');
