@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -24,18 +25,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import kirakira.dokidoki.data.DictFile
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.FileStatus
 import kirakira.dokidoki.data.ProcessMode
 import kirakira.dokidoki.data.ProcessResult
+import kirakira.dokidoki.data.SpecialDictionaryFormat
 import kirakira.dokidoki.data.QueueFile
 import kirakira.dokidoki.ui.components.DictCard
+import kirakira.dokidoki.ui.components.DialogAction
 import kirakira.dokidoki.ui.components.DictTopBar
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.components.SectionHeader
@@ -62,6 +68,9 @@ import java.util.Locale
 fun HomeScreen(
     state: DictUiState,
     onSelectMode: (ProcessMode) -> Unit,
+    onSetSpecialMode: (Boolean) -> Unit,
+    onSelectSpecialProfile: (String) -> Unit,
+    onSaveSpecialFormat: (SpecialDictionaryFormat) -> Unit,
     onStart: () -> Unit,
     onImport: () -> Unit,
     onOpenFile: (String) -> Unit,
@@ -69,6 +78,7 @@ fun HomeScreen(
     bottomPadding: Dp = 190.dp,
 ) {
     var showAllQueue by rememberSaveable { mutableStateOf(false) }
+    var editingSpecialFormat by remember { mutableStateOf<SpecialDictionaryFormat?>(null) }
     FixedTopScrollPage(modifier = modifier, bottomPadding = bottomPadding, topBar = { HomeHeader() }) {
         Spacer(Modifier.height(12.dp))
         HomeStats(state)
@@ -105,15 +115,200 @@ fun HomeScreen(
                 )
             }
         }
-        SectionHeader("处理方式")
-        ModeSegments(state.processMode, onSelectMode)
-        Spacer(Modifier.height(16.dp))
-        AuxQuickRow(state.auxType.label)
+        SectionHeader("处理类型")
+        SegmentSlider(
+            items = listOf("常规词库", "特殊词库"),
+            selectedIndex = if (state.specialMode) 1 else 0,
+            onSelect = { onSetSpecialMode(it == 1) },
+            modifier = Modifier.padding(horizontal = 24.dp),
+        )
+        if (state.specialMode) {
+            Spacer(Modifier.height(12.dp))
+            SectionHeader("特殊格式方案")
+            val selectedFormat = state.specialProfiles.firstOrNull { it.id == state.selectedSpecialProfileId }
+                ?: state.specialProfiles.firstOrNull()
+            SegmentSlider(
+                items = state.specialProfiles.map { it.name },
+                selectedIndex = state.specialProfiles.indexOfFirst { it.id == selectedFormat?.id }.coerceAtLeast(0),
+                onSelect = { index -> state.specialProfiles.getOrNull(index)?.let { onSelectSpecialProfile(it.id) } },
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            selectedFormat?.let { format ->
+                Spacer(Modifier.height(10.dp))
+                SpecialFormatCard(format) { editingSpecialFormat = format }
+            }
+        } else {
+            SectionHeader("处理方式")
+            ModeSegments(state.processMode, onSelectMode)
+            Spacer(Modifier.height(16.dp))
+            AuxQuickRow(state.auxType.label)
+        }
         SectionHeader("最近使用")
         val recent = remember(state.files) {
             state.files.asSequence().filter { it.status != FileStatus.PENDING }.take(3).toList()
         }
         RecentCard(recent, onOpenFile)
+    }
+    editingSpecialFormat?.let { format ->
+        SpecialFormatDialog(
+            format = format,
+            onDismiss = { editingSpecialFormat = null },
+            onSave = { updated ->
+                onSaveSpecialFormat(updated)
+                editingSpecialFormat = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun SpecialFormatCard(format: SpecialDictionaryFormat, onEdit: () -> Unit) {
+    val p = DictTheme.palette
+    DictCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .height(92.dp)
+            .clickable(onClick = onEdit),
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text("编辑 ${format.name}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "词语列 ${format.wordColumn} · 编码列 ${format.codeColumn} · 列分隔符 ${displaySeparator(format.fieldDelimiter)}",
+                fontSize = 11.sp,
+                color = p.text2,
+                maxLines = 1,
+            )
+            Text(
+                "音节 ${displaySeparator(format.pinyinSeparator)} · 辅助码界 ${displaySeparator(format.auxiliarySeparator)} · 其他列原样保留",
+                fontSize = 11.sp,
+                color = p.text2,
+                maxLines = 1,
+            )
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "从上方共用入口导入；只补拼音，不加辅助码、不补权重，默认保留已有拼音。",
+        modifier = Modifier.padding(horizontal = 28.dp),
+        fontSize = 10.5.sp,
+        color = p.text3,
+    )
+}
+
+private fun displaySeparator(value: String): String = when (value) {
+    "\t" -> "\\t"
+    " " -> "␠"
+    "" -> "无"
+    else -> value
+}
+
+private fun parseSeparatorInput(value: String): String = when (value) {
+    "\\t" -> "\t"
+    "␠" -> " "
+    else -> value
+}
+
+@Composable
+private fun SpecialFormatDialog(
+    format: SpecialDictionaryFormat,
+    onDismiss: () -> Unit,
+    onSave: (SpecialDictionaryFormat) -> Unit,
+) {
+    val p = DictTheme.palette
+    var fieldDelimiter by remember(format.id) { mutableStateOf(displaySeparator(format.fieldDelimiter)) }
+    var wordColumn by remember(format.id) { mutableStateOf(format.wordColumn.toString()) }
+    var codeColumn by remember(format.id) { mutableStateOf(format.codeColumn.toString()) }
+    var pinyinSeparator by remember(format.id) { mutableStateOf(displaySeparator(format.pinyinSeparator)) }
+    var auxiliarySeparator by remember(format.id) { mutableStateOf(displaySeparator(format.auxiliarySeparator)) }
+    val word = wordColumn.toIntOrNull()
+    val code = codeColumn.toIntOrNull()
+    val fieldValue = parseSeparatorInput(fieldDelimiter)
+    val pinyinValue = parseSeparatorInput(pinyinSeparator)
+    val auxiliaryValue = parseSeparatorInput(auxiliarySeparator)
+    val valid = word != null && code != null && word in 1..128 && code in 1..128 && word != code &&
+        fieldValue.isNotEmpty() && pinyinValue.isNotEmpty() &&
+        listOf(fieldValue, pinyinValue, auxiliaryValue).all { it.length <= 16 && '\n' !in it && '\r' !in it }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(320.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(p.popup)
+                .padding(18.dp),
+        ) {
+            Text("${format.name} · 格式配置", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text)
+            Spacer(Modifier.height(12.dp))
+            SpecialFormatInput("列分隔符（\\t 表示 Tab）", fieldDelimiter) { fieldDelimiter = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SpecialFormatInput("词语列", wordColumn, modifier = Modifier.weight(1f), numbersOnly = true) { wordColumn = it }
+                SpecialFormatInput("编码列", codeColumn, modifier = Modifier.weight(1f), numbersOnly = true) { codeColumn = it }
+            }
+            SpecialFormatInput("音节 / 编码项分隔符", pinyinSeparator) { pinyinSeparator = it }
+            SpecialFormatInput("拼音与辅助码分隔符（可留空）", auxiliarySeparator) { auxiliarySeparator = it }
+            Spacer(Modifier.height(7.dp))
+            Text("只补拼音；权重及其他列不改。替换已有拼音请使用设置中的替换开关。", fontSize = 10.5.sp, color = p.text2)
+            if (!valid) {
+                Spacer(Modifier.height(6.dp))
+                Text("列号须为不同的 1–128 正整数；分隔符不能为空（辅助码分隔符除外）。", fontSize = 10.5.sp, color = p.accent)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                DialogAction("取消", p.text2, onClick = onDismiss)
+                Spacer(Modifier.width(10.dp))
+                DialogAction(
+                    label = "保存",
+                    color = if (valid) p.accent else p.text3,
+                    enabled = valid,
+                    bold = true,
+                ) {
+                    onSave(format.copy(
+                        fieldDelimiter = fieldValue,
+                        wordColumn = word!!,
+                        codeColumn = code!!,
+                        pinyinSeparator = pinyinValue,
+                        auxiliarySeparator = auxiliaryValue,
+                    ))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecialFormatInput(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    numbersOnly: Boolean = false,
+    onChange: (String) -> Unit,
+) {
+    val p = DictTheme.palette
+    Column(modifier.padding(top = 8.dp)) {
+        Text(label, fontSize = 10.5.sp, color = p.text2)
+        Spacer(Modifier.height(4.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(p.card2)
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = { text ->
+                    if (!numbersOnly || (text.all { it.isDigit() } && text.length <= 3)) onChange(text)
+                },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 13.sp, color = p.text),
+                cursorBrush = SolidColor(p.accent),
+            )
+        }
     }
 }
 

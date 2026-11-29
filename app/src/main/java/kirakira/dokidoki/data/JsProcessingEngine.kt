@@ -628,6 +628,7 @@ class JsProcessingEngine(context: Context) : ProcessingEngine {
             (options.pinyinColumn - 1).toString(),
             JSONObject.quote(options.weight.toString()),
             options.replacePinyin.toString(),
+            JSONObject.quote(options.specialFormat?.toJsonObject()?.toString() ?: ""),
         ).joinToString(",")
         js.evaluate("__start($args)")
     }

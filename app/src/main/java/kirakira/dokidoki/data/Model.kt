@@ -1,6 +1,7 @@
 package kirakira.dokidoki.data
 
 import java.io.File
+import org.json.JSONObject
 
 enum class ProcessMode(val title: String, val subtitle: String, val engineValue: String) {
     PINYIN_AND_AUX("刷拼音和辅助码", "补全缺编码行的拼音并写入辅助码", "autoAux"),
@@ -8,6 +9,54 @@ enum class ProcessMode(val title: String, val subtitle: String, val engineValue:
     AUX_ONLY("仅刷辅助码", "保留已有拼音，只替换辅助码", "existing"),
     AUX_STRIP("仅删辅助码", "保留已有拼音，仅删除其中的辅助码", "strip"),
 }
+
+data class SpecialDictionaryFormat(
+    val id: String,
+    val name: String,
+    /** 字段分隔符；Tab、空格及自定义多字符分隔符均按原样保存。 */
+    val fieldDelimiter: String,
+    /** 1-based 列号。除编码列外的字段（包括 weight）始终原样保留。 */
+    val wordColumn: Int,
+    val codeColumn: Int,
+    /** 编码列内音节/编码项的分隔符。 */
+    val pinyinSeparator: String,
+    /** 拼音与辅助码之间的分隔符；为空表示没有辅助码部分。 */
+    val auxiliarySeparator: String,
+) {
+    fun toJsonObject(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("name", name)
+        .put("fieldDelimiter", fieldDelimiter)
+        .put("wordColumn", wordColumn)
+        .put("codeColumn", codeColumn)
+        .put("pinyinSeparator", pinyinSeparator)
+        .put("auxiliarySeparator", auxiliarySeparator)
+
+    companion object {
+        fun fromJsonObject(json: JSONObject): SpecialDictionaryFormat? {
+            val id = json.optString("id").takeIf { it.isNotBlank() } ?: return null
+            val fieldDelimiter = json.optString("fieldDelimiter", "\t").takeIf { it.isNotEmpty() } ?: return null
+            val pinyinSeparator = json.optString("pinyinSeparator", "'").takeIf { it.isNotEmpty() } ?: return null
+            val wordColumn = json.optInt("wordColumn", 1)
+            val codeColumn = json.optInt("codeColumn", 2)
+            if (wordColumn !in 1..128 || codeColumn !in 1..128 || wordColumn == codeColumn) return null
+            return SpecialDictionaryFormat(
+                id = id,
+                name = json.optString("name", id).ifBlank { id },
+                fieldDelimiter = fieldDelimiter,
+                wordColumn = wordColumn,
+                codeColumn = codeColumn,
+                pinyinSeparator = pinyinSeparator,
+                auxiliarySeparator = json.optString("auxiliarySeparator", ""),
+            )
+        }
+    }
+}
+
+val defaultSpecialDictionaryFormats = listOf(
+    SpecialDictionaryFormat("saya", "Saya · sort: original", "\t", 1, 2, "'", ";"),
+    SpecialDictionaryFormat("lock", "Lock · by_weight", "\t", 1, 2, " ", ";"),
+)
 
 enum class AuxType(val label: String, val key: String) {
     YUANMO("渊默码", "yuanmo"),
@@ -68,6 +117,8 @@ data class ProcessOptions(
     val wordColumn: Int = 1,
     val pinyinColumn: Int = 2,
     val weight: Int = 120,
+    /** 非空时走独立特殊词库格式解析，不改变四种普通处理方式。 */
+    val specialFormat: SpecialDictionaryFormat? = null,
 )
 
 data class ExportEntry(
@@ -219,6 +270,9 @@ data class DictUiState(
     /** 是否启用玻璃材质（顶栏与分类轨道）。Android 13 以下无效。 */
     val blurBars: Boolean = false,
     val processMode: ProcessMode = ProcessMode.PINYIN_AND_AUX,
+    val specialMode: Boolean = false,
+    val selectedSpecialProfileId: String = "saya",
+    val specialProfiles: List<SpecialDictionaryFormat> = defaultSpecialDictionaryFormats,
     val auxType: AuxType = AuxType.KIRAKIRA,
     val auxSeparator: String = ";",
     val replaceAux: Boolean = true,
@@ -270,6 +324,8 @@ data class DictFile(
     val polyphonicHandled: Boolean = false,
     /** 处理完成时间（毫秒时间戳，0 表示尚未处理）；列表优先显示它，而非源文件修改时间。 */
     val processedAt: Long = 0L,
+    /** 导入时绑定的特殊格式快照；重启后重试仍使用原格式。 */
+    val specialFormat: SpecialDictionaryFormat? = null,
 )
 
 enum class FileStatus(val label: String, val highlighted: Boolean) {

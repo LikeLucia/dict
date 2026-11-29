@@ -174,7 +174,10 @@ fun DictApp(viewModel: MainViewModel) {
         var themeSettingsOpen by remember { mutableStateOf(false) }
         var sourceLicensesOpen by remember { mutableStateOf(false) }
         val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            viewModel.importFiles(context.contentResolver, uris)
+            val specialFormat = if (state.specialMode) {
+                state.specialProfiles.firstOrNull { it.id == state.selectedSpecialProfileId }
+            } else null
+            viewModel.importFiles(context.contentResolver, uris, specialFormat)
         }
         val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
             if (uri != null) viewModel.exportTo(context.contentResolver, uri)
@@ -296,6 +299,9 @@ fun DictApp(viewModel: MainViewModel) {
                                                     0 -> HomeScreen(
                                                         state = state,
                                                         onSelectMode = viewModel::setProcessMode,
+                                                        onSetSpecialMode = viewModel::setSpecialMode,
+                                                        onSelectSpecialProfile = viewModel::setSelectedSpecialProfile,
+                                                        onSaveSpecialFormat = viewModel::saveSpecialFormat,
                                                         onStart = { viewModel.startProcessing() },
                                                         onImport = { openLauncher.launch(arrayOf("*/*")) },
                                                         onOpenFile = viewModel::openLibraryFile,

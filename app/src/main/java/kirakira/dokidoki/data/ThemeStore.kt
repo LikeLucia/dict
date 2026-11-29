@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 
 private val Context.settingsDataStore by preferencesDataStore(name = "dict_settings")
 
@@ -34,7 +35,23 @@ data class SavedSettings(
     val exportConflictMode: ExportConflictMode = ExportConflictMode.RENAME,
     /** 顶栏/轨道是否走玻璃材质。默认关闭，与 c001apk 的 blurBars 默认值一致。 */
     val blurBars: Boolean = false,
+    val specialMode: Boolean = false,
+    val selectedSpecialProfileId: String = "saya",
+    val specialProfiles: List<SpecialDictionaryFormat> = defaultSpecialDictionaryFormats,
 )
+
+private fun decodeSpecialFormats(raw: String?): List<SpecialDictionaryFormat> {
+    if (raw.isNullOrBlank()) return defaultSpecialDictionaryFormats
+    val decoded = runCatching {
+        val array = JSONArray(raw)
+        buildList {
+            for (index in 0 until array.length()) {
+                array.optJSONObject(index)?.let { SpecialDictionaryFormat.fromJsonObject(it) }?.let(::add)
+            }
+        }
+    }.getOrDefault(emptyList())
+    return decoded.ifEmpty { defaultSpecialDictionaryFormats }
+}
 
 data class ThemeSnapshot(
     val themeMode: ThemeMode,
@@ -61,6 +78,9 @@ class ThemeStore(private val context: Context) {
     private val exportDirectoryNameKey = stringPreferencesKey("export_directory_name")
     private val exportConflictModeKey = stringPreferencesKey("export_conflict_mode")
     private val blurBarsKey = booleanPreferencesKey("blur_bars")
+    private val specialModeKey = booleanPreferencesKey("special_mode")
+    private val selectedSpecialProfileKey = stringPreferencesKey("selected_special_profile")
+    private val specialProfilesKey = stringPreferencesKey("special_profiles")
 
     val snapshot: Flow<ThemeSnapshot> = context.settingsDataStore.data.map { prefs ->
         ThemeSnapshot(
@@ -100,6 +120,11 @@ class ThemeStore(private val context: Context) {
         exportConflictMode = ExportConflictMode.entries.firstOrNull { it.name == this[exportConflictModeKey] }
             ?: ExportConflictMode.RENAME,
         blurBars = this[blurBarsKey] ?: false,
+        specialMode = this[specialModeKey] ?: false,
+        selectedSpecialProfileId = this[selectedSpecialProfileKey]?.takeIf { id ->
+            decodeSpecialFormats(this[specialProfilesKey]).any { it.id == id }
+        } ?: "saya",
+        specialProfiles = decodeSpecialFormats(this[specialProfilesKey]),
     )
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -143,6 +168,19 @@ class ThemeStore(private val context: Context) {
             it[wordColumnKey] = word
             it[pinyinColumnKey] = pinyin
         }
+    }
+
+    suspend fun setSpecialMode(enabled: Boolean) {
+        context.settingsDataStore.edit { it[specialModeKey] = enabled }
+    }
+
+    suspend fun setSelectedSpecialProfile(id: String) {
+        context.settingsDataStore.edit { it[selectedSpecialProfileKey] = id }
+    }
+
+    suspend fun setSpecialProfiles(profiles: List<SpecialDictionaryFormat>) {
+        val encoded = JSONArray().apply { profiles.forEach { put(it.toJsonObject()) } }.toString()
+        context.settingsDataStore.edit { it[specialProfilesKey] = encoded }
     }
 
     suspend fun setSortMode(mode: FileSortMode) {

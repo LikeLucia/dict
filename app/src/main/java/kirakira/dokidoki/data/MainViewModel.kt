@@ -50,7 +50,12 @@ class MainViewModel(
     private var pendingExport: ExportPayload? = null
     private var autoExportPayload: ExportPayload? = null
 
-    private data class QueueItem(val fileId: String, val autoCandidate: Boolean)
+    private data class QueueItem(
+        val fileId: String,
+        val autoCandidate: Boolean,
+        /** 特殊任务固定使用入队时的格式；普通任务仍沿用整轮 legacy options。 */
+        val specialFormat: SpecialDictionaryFormat? = null,
+    )
     private val processingQueue = ArrayDeque<QueueItem>()
     private var queueRunning = false
     private var queueDisplayEnabled = false
@@ -108,6 +113,9 @@ class MainViewModel(
                         exportDirectoryName = saved.exportDirectoryName,
                         exportConflictMode = saved.exportConflictMode,
                         blurBars = saved.blurBars,
+                        specialMode = saved.specialMode,
+                        selectedSpecialProfileId = saved.selectedSpecialProfileId,
+                        specialProfiles = saved.specialProfiles,
                     )
                 }
             }
@@ -228,6 +236,7 @@ class MainViewModel(
                 modifiedAt = item.optLong("modifiedAt"),
                 polyphonicHandled = item.optBoolean("polyphonicHandled"),
                 processedAt = item.optLong("processedAt"),
+                specialFormat = item.optJSONObject("specialFormat")?.let { SpecialDictionaryFormat.fromJsonObject(it) },
             )
         }
         val resultObject = root.optJSONObject("resultsByFile") ?: JSONObject()
@@ -338,6 +347,7 @@ class MainViewModel(
         put("modifiedAt", file.modifiedAt)
         put("polyphonicHandled", file.polyphonicHandled)
         put("processedAt", file.processedAt)
+        put("specialFormat", file.specialFormat?.toJsonObject() ?: JSONObject.NULL)
     }
 
     private fun encodeProcessResult(result: ProcessResult) = JSONObject().apply {
@@ -467,6 +477,25 @@ class MainViewModel(
         viewModelScope.launch { themeStore.setColumns(word, pinyin) }
     }
 
+    fun setSpecialMode(enabled: Boolean) {
+        _state.update { it.copy(specialMode = enabled) }
+        viewModelScope.launch { themeStore.setSpecialMode(enabled) }
+    }
+
+    fun setSelectedSpecialProfile(id: String) {
+        if (_state.value.specialProfiles.none { it.id == id }) return
+        _state.update { it.copy(selectedSpecialProfileId = id) }
+        viewModelScope.launch { themeStore.setSelectedSpecialProfile(id) }
+    }
+
+    fun saveSpecialFormat(format: SpecialDictionaryFormat) {
+        val current = _state.value.specialProfiles
+        if (current.none { it.id == format.id }) return
+        val updated = current.map { if (it.id == format.id) format else it }
+        _state.update { it.copy(specialProfiles = updated) }
+        viewModelScope.launch { themeStore.setSpecialProfiles(updated) }
+    }
+
     fun setSortMode(mode: FileSortMode) {
         _state.update { it.copy(sortMode = mode) }
         viewModelScope.launch { themeStore.setSortMode(mode) }
@@ -535,7 +564,11 @@ class MainViewModel(
 
     private data class ImportedFile(val file: DictFile, val input: InputFile)
 
-    fun importFiles(resolver: ContentResolver, uris: List<Uri>) {
+    fun importFiles(
+        resolver: ContentResolver,
+        uris: List<Uri>,
+        specialFormat: SpecialDictionaryFormat? = null,
+    ) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             sessionRestoreJob.join()
@@ -584,6 +617,7 @@ class MainViewModel(
                                     sizeBytes = target.length(),
                                     uri = uri.toString(),
                                     modifiedAt = queryModified(resolver, uri),
+                                    specialFormat = specialFormat,
                                 )
                                 ImportedFile(dictFile, inputFile).also { imported ->
                                     importedArtifacts.add(imported)
@@ -683,7 +717,10 @@ class MainViewModel(
         val queued = processingQueue.mapTo(mutableSetOf(activeFileId)) { it.fileId }
         val eligible = ids.filter { id -> id in inputFiles && queued.add(id) }
         if (eligible.isEmpty()) return
-        eligible.forEach { processingQueue.addLast(QueueItem(it, autoCandidate)) }
+        eligible.forEach { id ->
+            val formatSnapshot = _state.value.files.firstOrNull { it.id == id }?.specialFormat
+            processingQueue.addLast(QueueItem(id, autoCandidate, formatSnapshot))
+        }
         if (showQueueBlock) queueDisplayEnabled = true
         syncQueueState()
         if (!queueRunning) {
@@ -794,6 +831,10 @@ class MainViewModel(
                 val snapshot = _state.value
                 val file = snapshot.files.firstOrNull { it.id == item.fileId } ?: continue
                 val input = inputFiles[item.fileId] ?: continue
+                // 普通词库保持本轮统一的 legacy options；特殊词库仅覆盖自身模式和格式快照。
+                val itemOptions = item.specialFormat?.let { format ->
+                    options.copy(mode = ProcessMode.PINYIN_ONLY, specialFormat = format)
+                } ?: options
                 activeFileId = item.fileId
                 // 进度与预计用时都只针对当前文件：每个文件单独从 0 开始。
                 val itemStartedAt = SystemClock.elapsedRealtime()
@@ -812,7 +853,7 @@ class MainViewModel(
                 activeItemJob = itemJob
                 try {
                     val durableOutputs = withContext(itemJob) {
-                        val outcome = engine.process(input, options) { fraction ->
+                        val outcome = engine.process(input, itemOptions) { fraction ->
                             if (itemJob.isActive) {
                                 val itemFraction = fraction.coerceIn(0f, 1f)
                                 _state.update {
@@ -855,7 +896,7 @@ class MainViewModel(
                     coroutineContext.ensureActive()
                     if (!itemJob.isActive || cancelRequested || !isTrackedFile(item.fileId)) continue
                     val result = requireNotNull(processOutcome).result
-                    val status = when (options.mode) {
+                    val status = when (itemOptions.mode) {
                         ProcessMode.PINYIN_ONLY -> FileStatus.PINYIN_DONE
                         ProcessMode.AUX_STRIP -> FileStatus.AUX_STRIPPED
                         ProcessMode.PINYIN_AND_AUX -> FileStatus.PINYIN_AUX_DONE
