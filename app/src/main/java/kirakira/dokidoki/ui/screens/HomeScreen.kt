@@ -116,6 +116,8 @@ fun HomeScreen(
         }
         RecentCard(recent, onOpenFile)
     }
+}
+
 @Composable
 private fun HomeHeader() {
     DictTopBar(
