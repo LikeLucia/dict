@@ -59,7 +59,6 @@ import kirakira.dokidoki.data.ExportConflictMode
 import kirakira.dokidoki.data.ExportPayload
 import kirakira.dokidoki.data.FileSortMode
 import kirakira.dokidoki.data.InputEncoding
-import kirakira.dokidoki.data.OutputDelimiter
 import kirakira.dokidoki.data.ToneMode
 import kirakira.dokidoki.data.MainViewModel
 import kirakira.dokidoki.data.SpecialDictionaryFormat
@@ -374,7 +373,6 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 SettingsMenu.THEME -> ThemeMode.entries.map { it.label } to state.themeMode.ordinal
                                                                 SettingsMenu.AUX_TYPE -> AuxType.entries.map { it.label } to state.auxType.ordinal
                                                                 SettingsMenu.TONE -> ToneMode.entries.map { it.label } to state.tone.ordinal
-                                                                SettingsMenu.OUTPUT_DELIMITER -> OutputDelimiter.entries.map { it.label } to state.outputDelimiter.ordinal
                                                                 SettingsMenu.INPUT_ENCODING -> InputEncoding.entries.map { it.label } to state.inputEncoding.ordinal
                                                                 SettingsMenu.EXPORT_CONFLICT -> ExportConflictMode.entries.map { it.label } to state.exportConflictMode.ordinal
                                                             }
@@ -544,7 +542,6 @@ fun DictApp(viewModel: MainViewModel) {
                                                 ?.let(viewModel::setSortMode)
                                         }
                                         "TONE" -> viewModel.setTone(ToneMode.entries[index])
-                                        "OUTPUT_DELIMITER" -> viewModel.setOutputDelimiter(OutputDelimiter.entries[index])
                                         "INPUT_ENCODING" -> viewModel.setInputEncoding(InputEncoding.entries[index])
                                         "EXPORT_CONFLICT" -> viewModel.setExportConflictMode(ExportConflictMode.entries[index])
                                     }

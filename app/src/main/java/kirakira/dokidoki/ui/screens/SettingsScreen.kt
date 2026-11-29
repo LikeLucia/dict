@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.sp
 import kirakira.dokidoki.data.AuxType
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.InputEncoding
-import kirakira.dokidoki.data.OutputDelimiter
 import kirakira.dokidoki.data.ProcessMode
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.data.ToneMode
@@ -58,7 +57,7 @@ import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
 
-enum class SettingsMenu { THEME, AUX_TYPE, TONE, OUTPUT_DELIMITER, INPUT_ENCODING, EXPORT_CONFLICT }
+enum class SettingsMenu { THEME, AUX_TYPE, TONE, INPUT_ENCODING, EXPORT_CONFLICT }
 
 @Composable
 fun SettingsScreen(
@@ -95,7 +94,7 @@ fun SettingsScreen(
         ) {
             SettingsRow(title = "主题设置", value = "", upDownArrow = false, last = true, onClick = onOpenThemeSettings)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(16.dp))
         DictCard(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(52.dp),
         ) {
