@@ -332,7 +332,11 @@ function specialConvertLine(raw,st){
  if(!word)return note(st,'缺少词语列',raw);
  if(!Array.from(word).some(isHan))return note(st,'无汉字可刷拼音',raw);
  const current=fields[p]||'';
- if(current.trim()&&!st.opt.replacePinyin)return note(st,'已有拼音保留',raw);
+ if(current.trim()&&!st.opt.replacePinyin){
+  const before=fields.join(fieldSeparator),after=finishSpecialFields(fields,fmt);
+  if(after!==before){st.weights=(st.weights||0)+1;return after}
+  return note(st,'已有拼音保留',raw);
+ }
  const opt={...st.opt,aux:auxiliarySeparator};
  if(!current.trim()){
   const generated=generateMixedCode(word,st,false,tokenSeparator);
@@ -356,7 +360,11 @@ function specialConvertLine(raw,st){
   const suffix=token.text.slice(base.length);
   output=output.slice(0,token.start)+readings[ui]+suffix+output.slice(token.end);
  }
- if(output===current)return note(st,'拼音无需变更',raw);
+ if(output===current){
+  const before=fields.join(fieldSeparator),after=finishSpecialFields(fields,fmt);
+  if(after!==before){st.weights=(st.weights||0)+1;return after}
+  return note(st,'拼音无需变更',raw);
+ }
  fields[p]=output;st.coded++;st.pyReplaced=(st.pyReplaced||0)+1;st.pyAdded=(st.pyAdded||0)+1;
  return finishSpecialFields(fields,fmt)
 }
