@@ -258,6 +258,7 @@ class JsProcessingEngine(context: Context) : ProcessingEngine {
         example: String,
         pinyinSeparator: String,
         auxiliarySeparator: String,
+        codePatterns: String,
     ): Pair<Int, Int>? = withContext(quickJsDispatcher) {
         mutex.withLock {
             coroutineContext.ensureActive()
@@ -266,7 +267,8 @@ class JsProcessingEngine(context: Context) : ProcessingEngine {
             val js = quickJs ?: throw ProcessingException("拼音引擎未初始化")
             val result = js.evaluate(
                 "__detectSpecialFormatColumns(" + JSONObject.quote(example) + "," +
-                    JSONObject.quote(pinyinSeparator) + "," + JSONObject.quote(auxiliarySeparator) + ")",
+                    JSONObject.quote(pinyinSeparator) + "," + JSONObject.quote(auxiliarySeparator) + "," +
+                    JSONObject.quote(codePatterns) + ")",
             ) as? String ?: throw ProcessingException("例句识别返回为空")
             coroutineContext.ensureActive()
             if (result == "null") null else {
