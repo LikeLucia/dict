@@ -1149,14 +1149,23 @@ class MainViewModel(
 
     fun requestExportFiles(ids: Set<String>): ExportPayload? {
         val outputs = ids.flatMap { outputsByFile[it].orEmpty() }
-        return prepareExport(outputs, fileId = ids.singleOrNull())
+        val current = _state.value
+        val selectionSnapshot = current.selectedFileIds.takeIf { current.selectionMode && it == ids }
+        return prepareExport(outputs, fileId = ids.singleOrNull(), selectionSnapshot = selectionSnapshot)
     }
 
-    private fun prepareExport(outputs: List<ProcessOutput>, fileId: String?): ExportPayload? {
+    private fun prepareExport(
+        outputs: List<ProcessOutput>,
+        fileId: String?,
+        selectionSnapshot: Set<String>?,
+    ): ExportPayload? {
         if (outputs.isEmpty()) return null
         val payload = if (outputs.size == 1) {
             val name = ExportNaming.safeName(outputs.first().name)
-            ExportPayload(name, listOf(ExportEntry(name, outputs.first().file)), fileId = fileId)
+            ExportPayload(
+                name, listOf(ExportEntry(name, outputs.first().file)),
+                fileId = fileId, selectionSnapshot = selectionSnapshot,
+            )
         } else {
             val used = mutableSetOf<String>()
             ExportPayload(
@@ -1164,6 +1173,7 @@ class MainViewModel(
                 outputs.map { output ->
                     ExportEntry(uniqueEntryName(ExportNaming.safeName(output.name), used), output.file)
                 },
+                selectionSnapshot = selectionSnapshot,
             )
         }
         pendingExport = payload
@@ -1243,6 +1253,15 @@ class MainViewModel(
     }
 
     private fun markExported(payload: ExportPayload) {
+        // 单文件和批量共用成功出口；引用已变化说明用户在导出期间重新选择，不误清新选择。
+        val selection = payload.selectionSnapshot
+        if (selection != null) {
+            _state.update { current ->
+                if (current.selectionMode && current.selectedFileIds === selection) {
+                    current.copy(selectionMode = false, selectedFileIds = emptySet())
+                } else current
+            }
+        }
         val id = payload.fileId ?: return
         // 「已导出」不再作为状态展示：保留原处理状态，只更新 meta 文案。
         updateFile(id) { file ->

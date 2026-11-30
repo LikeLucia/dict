@@ -131,6 +131,8 @@ data class ExportPayload(
     val fileId: String? = null,
     /** 为 false 时把 entries 逐个写入导出目录，不生成批量 zip。 */
     val asZip: Boolean = true,
+    /** 本次手动导出的选择集合引用；仅内存使用，成功时不清除后来重选的集合。 */
+    val selectionSnapshot: Set<String>? = null,
 )
 
 data class AmbiguousReading(
