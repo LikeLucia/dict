@@ -114,7 +114,7 @@ function compileSpecialCodePatterns(fmt){
  return patterns;
 }
 function matchesSpecialCodePatterns(code,patterns){
- if(!code.trim()||code.length>4096)return false;
+ if(!code.trim())return false;
  return patterns.some(pattern=>{const match=pattern.exec(code);return match&&match.index===0&&match[0].length===code.length});
 }
 function state(opt){return{opt:{...opt},specialCodePatterns:opt.specialFormat?compileSpecialCodePatterns(opt.specialFormat):[],phase:'start',header:[],no:0,coded:0,counts:{},samples:[],missing:new Set(),polyphonic:0,polyphonicSamples:[],polyphonicDetails:[],auxStripped:0,sortOriginal:false}}
