@@ -481,6 +481,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                         specialFormatEdit?.let { format ->
                                                             SpecialFormatEditScreen(
                                                                 format = format,
+                                                                onDetectColumns = viewModel::detectSpecialFormatColumns,
                                                                 onBack = { specialFormatEdit = null },
                                                                 onSave = { updated ->
                                                                     viewModel.saveSpecialFormat(updated)

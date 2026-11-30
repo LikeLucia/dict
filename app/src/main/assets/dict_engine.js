@@ -317,6 +317,42 @@ function finishSpecialFields(fields,fmt){
  }
  return fields.join(String.fromCharCode(9));
 }
+// 例句识别只读取字段，复用特殊格式的音节/辅助码匹配，不启动或改写处理状态。
+function __detectSpecialFormatColumns(example,tokenSeparator,auxiliarySeparator){
+ const none='null';
+ if(typeof example!=='string'||example.length>4096||!tokenSeparator||tokenSeparator.length>16||/[\t\r\n]/.test(tokenSeparator)||auxiliarySeparator.length>16||/[\t\r\n]/.test(auxiliarySeparator))return none;
+ const lines=example.replace(/\r\n?/g,'\n').split('\n').filter(line=>line.trim()!=='');
+ if(lines.length!==1||lines[0].replace(/^\uFEFF/,'').trimStart().startsWith('#'))return none;
+ // 手机键盘不便输入 Tab，同时接受明确写出的反斜杠 t；不按空格拆列。
+ const fields=lines[0].replace(/\\t/g,'\t').split('\t');
+ if(fields.length<2||fields.length>128)return none;
+ const words=[];
+ for(let w=0;w<fields.length;w++){
+  const word=fields[w].replace(/^\uFEFF/,'');
+  if(Array.from(word).some(isHan)&&isValidWord(word))words.push({w,word});
+ }
+ const matches=[];
+ for(const candidate of words){
+  for(let p=0;p<fields.length;p++){
+   if(p===candidate.w||!fields[p].trim())continue;
+   if(analyzeMixedCode(candidate.word,fields[p],{aux:auxiliarySeparator},tokenSeparator)){
+    matches.push([candidate.w+1,p+1]);
+    if(matches.length>1)return none;
+   }
+  }
+ }
+ if(matches.length===1)return JSON.stringify(matches[0]);
+ // 缺拼音时仅接受唯一显式空列；其他非数值内容可能是未匹配的编码，不能猜测。
+ if(words.length!==1)return none;
+ const empty=[];
+ for(let p=0;p<fields.length;p++){
+  if(p===words[0].w)continue;
+  if(fields[p].trim()==='')empty.push(p);
+  else if(!/^\d+(?:\.\d+)?$/.test(fields[p].trim()))return none;
+ }
+ return empty.length===1?JSON.stringify([words[0].w+1,empty[0]+1]):none;
+}
+
 function specialConvertLine(raw,st){
  st.no++;
  const fmt=st.opt.specialFormat,t=raw.replace(/^\uFEFF/,'').trim();

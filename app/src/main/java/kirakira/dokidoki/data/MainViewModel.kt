@@ -476,6 +476,12 @@ class MainViewModel(
         viewModelScope.launch { themeStore.setColumns(word, pinyin) }
     }
 
+    suspend fun detectSpecialFormatColumns(
+        example: String,
+        pinyinSeparator: String,
+        auxiliarySeparator: String,
+    ): Pair<Int, Int>? = engine.detectSpecialFormatColumns(example, pinyinSeparator, auxiliarySeparator)
+
     fun saveSpecialFormat(format: SpecialDictionaryFormat) {
         if (!format.isValid()) return
         val current = _state.value.specialProfiles

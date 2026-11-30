@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +32,8 @@ import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.DictTopBar
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.theme.DictTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -143,6 +147,7 @@ fun SpecialFormatEditScreen(
     format: SpecialDictionaryFormat,
     onBack: () -> Unit,
     onSave: (SpecialDictionaryFormat) -> Unit,
+    onDetectColumns: suspend (String, String, String) -> Pair<Int, Int>?,
     bottomPadding: Dp = 150.dp,
 ) {
     val nameState = rememberTextFieldState(initialText = format.name)
@@ -153,6 +158,11 @@ fun SpecialFormatEditScreen(
     val pinyinState = rememberTextFieldState(initialText = format.pinyinSeparator)
     val auxiliaryState = rememberTextFieldState(initialText = format.auxiliarySeparator)
     val weightState = rememberTextFieldState(initialText = format.weight)
+    val exampleState = rememberTextFieldState()
+    var exampleMessage by remember { mutableStateOf<String?>(null) }
+    val exampleText = exampleState.text.toString()
+    val examplePinyinSeparator = pinyinState.text.toString()
+    val exampleAuxiliarySeparator = auxiliaryState.text.toString()
     val draft = format.copy(
         name = nameState.text.toString().trim(),
         fileNameMatch = fileNameState.text.toString().trim(),
@@ -166,6 +176,37 @@ fun SpecialFormatEditScreen(
     val valid = draft.isValid()
     val blankSpace = LocalConfiguration.current.screenHeightDp.dp * 0.2f
 
+    LaunchedEffect(exampleText, examplePinyinSeparator, exampleAuxiliarySeparator) {
+        exampleMessage = null
+        if (exampleText.isBlank()) return@LaunchedEffect
+        if (exampleText.length > 4096) {
+            exampleMessage = "例句最多 4096 个字符，请只粘贴一行词条"
+            return@LaunchedEffect
+        }
+        // 识别期间若手动改过列号，不用较晚返回的识别结果覆盖它。
+        val previousWord = wordState.text.toString()
+        val previousCode = codeState.text.toString()
+        delay(250)
+        exampleMessage = "正在识别列号…"
+        try {
+            val columns = onDetectColumns(exampleText, examplePinyinSeparator, exampleAuxiliarySeparator)
+            exampleMessage = when {
+                wordState.text.toString() != previousWord || codeState.text.toString() != previousCode ->
+                    "已保留手动列号；修改例句可重新识别"
+                columns == null -> "无法唯一识别，请检查 Tab 分列和音节分隔符，或手动填写列号"
+                else -> {
+                    wordState.setTextAndPlaceCursorAtEnd(columns.first.toString())
+                    codeState.setTextAndPlaceCursorAtEnd(columns.second.toString())
+                    "已识别：词语第 ${columns.first} 列，拼音第 ${columns.second} 列"
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            exampleMessage = "暂时无法识别，请手动填写列号"
+        }
+    }
+
     FixedTopScrollPage(
         bottomPadding = bottomPadding,
         topBar = { DictTopBar("编辑配置", onBack = onBack) },
@@ -174,6 +215,20 @@ fun SpecialFormatEditScreen(
         MiuixField("文件名包含（必填）", fileNameState, "输入需要匹配的文件名关键字")
         MiuixField("文件头部名 name（必填）", headerState, "输入词库头部 name 值")
 
+        MiuixField(
+            "词条例句（可选）",
+            exampleState,
+            "粘贴一行词条，列间用 Tab 或 \t 分隔",
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3),
+        )
+        exampleMessage?.let { message ->
+            Text(
+                text = message,
+                fontSize = 12.sp,
+                color = DictTheme.palette.text2,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
         MiuixField("词语列（1-128）", wordState, "输入词语所在列号")
         MiuixField("编码列（1-128）", codeState, "输入编码所在列号")
         MiuixField("音节分隔符", pinyinState, "输入音节分隔符")
@@ -195,6 +250,7 @@ private fun MiuixField(
     subtitle: String,
     state: androidx.compose.foundation.text.input.TextFieldState,
     placeholder: String,
+    lineLimits: TextFieldLineLimits = TextFieldLineLimits.SingleLine,
 ) {
     SmallTitle(
         text = subtitle,
@@ -204,7 +260,7 @@ private fun MiuixField(
         state = state,
         label = placeholder,
         useLabelAsPlaceholder = true,
-        lineLimits = TextFieldLineLimits.SingleLine,
+        lineLimits = lineLimits,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)

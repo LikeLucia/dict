@@ -253,6 +253,29 @@ class JsProcessingEngine(context: Context) : ProcessingEngine {
         }
     }
 
+    /** 与处理任务共用串行通道，只识别例句，不启动处理或改写当前处理状态。 */
+    suspend fun detectSpecialFormatColumns(
+        example: String,
+        pinyinSeparator: String,
+        auxiliarySeparator: String,
+    ): Pair<Int, Int>? = withContext(quickJsDispatcher) {
+        mutex.withLock {
+            coroutineContext.ensureActive()
+            if (closed.get()) throw ProcessingException("处理引擎已关闭")
+            ensureLoaded()
+            val js = quickJs ?: throw ProcessingException("拼音引擎未初始化")
+            val result = js.evaluate(
+                "__detectSpecialFormatColumns(" + JSONObject.quote(example) + "," +
+                    JSONObject.quote(pinyinSeparator) + "," + JSONObject.quote(auxiliarySeparator) + ")",
+            ) as? String ?: throw ProcessingException("例句识别返回为空")
+            coroutineContext.ensureActive()
+            if (result == "null") null else {
+                val columns = JSONArray(result)
+                columns.getInt(0) to columns.getInt(1)
+            }
+        }
+    }
+
     suspend fun prewarm() = withContext(quickJsDispatcher) {
         mutex.withLock {
             if (!closed.get()) runCatching { ensureLoaded() }
