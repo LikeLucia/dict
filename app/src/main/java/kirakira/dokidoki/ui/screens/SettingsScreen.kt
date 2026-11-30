@@ -46,13 +46,13 @@ import kirakira.dokidoki.ui.components.DropdownAnchor
 import kirakira.dokidoki.ui.components.captureDropdownAnchor
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.theme.DictTheme
-import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.SwitchDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
@@ -101,7 +101,7 @@ fun SettingsScreen(
         ) {
             SettingsRow(
                 title = "特殊词库格式配置",
-                value = "${state.specialProfiles.size} 个",
+                value = "",
                 valueColor = p.accent,
                 upDownArrow = false,
                 last = true,
@@ -459,26 +459,21 @@ private fun ColumnsDialog(word: Int, pinyin: Int, onDismiss: () -> Unit, onConfi
             Text("请输入 1–128 范围内的两个不同列号", fontSize = 11.sp, color = p.accent)
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Button(
+            TextButton(
+                text = "取消",
                 onClick = onDismiss,
-                modifier = Modifier.weight(1f).height(56.dp),
-                cornerRadius = 28.dp,
-                colors = ButtonDefaults.buttonColors(),
-            ) {
-                Text("取消", fontSize = 16.sp)
-            }
-            Button(
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                text = "确定",
                 onClick = { onConfirm(w!!, py!!) },
                 enabled = valid,
-                modifier = Modifier.weight(1f).height(56.dp),
-                cornerRadius = 28.dp,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) {
-                Text("确定", fontSize = 16.sp)
-            }
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
         }
     }
 }
@@ -502,26 +497,21 @@ private fun WeightDialog(weight: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
             Text("请输入 1–999999 的整数", fontSize = 11.sp, color = p.accent)
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Button(
+            TextButton(
+                text = "取消",
                 onClick = onDismiss,
-                modifier = Modifier.weight(1f).height(56.dp),
-                cornerRadius = 28.dp,
-                colors = ButtonDefaults.buttonColors(),
-            ) {
-                Text("取消", fontSize = 16.sp)
-            }
-            Button(
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                text = "确定",
                 onClick = { onConfirm(value!!) },
                 enabled = valid,
-                modifier = Modifier.weight(1f).height(56.dp),
-                cornerRadius = 28.dp,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) {
-                Text("确定", fontSize = 16.sp)
-            }
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
         }
     }
 }

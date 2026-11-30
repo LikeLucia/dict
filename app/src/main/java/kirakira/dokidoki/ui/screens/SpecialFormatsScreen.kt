@@ -170,38 +170,16 @@ fun SpecialFormatEditScreen(
         bottomPadding = bottomPadding,
         topBar = { DictTopBar("编辑配置", onBack = onBack) },
     ) {
-        SmallTitle(
-            text = "匹配条件",
-            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        )
-        MiuixField("格式名称", nameState)
-        MiuixField("文件名包含（必填）", fileNameState)
-        MiuixField("文件头部名 name（必填）", headerState)
+        MiuixField("格式名称", nameState, "请输入配置名称")
+        MiuixField("文件名包含（必填）", fileNameState, "输入需要匹配的文件名关键字")
+        MiuixField("文件头部名 name（必填）", headerState, "输入词库头部 name 值")
 
-        SmallTitle(
-            text = "词库字段",
-            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        )
-        MiuixField("词语列（1-128）", wordState)
-        MiuixField("编码列（1-128）", codeState)
-        MiuixField("音节分隔符", pinyinState)
-        MiuixField("辅助码分隔符（可留空）", auxiliaryState)
-        MiuixField("权重（可留空）", weightState)
+        MiuixField("词语列（1-128）", wordState, "输入词语所在列号")
+        MiuixField("编码列（1-128）", codeState, "输入编码所在列号")
+        MiuixField("音节分隔符", pinyinState, "输入音节分隔符")
+        MiuixField("辅助码分隔符（可留空）", auxiliaryState, "输入辅助码分隔符")
+        MiuixField("权重（可留空）", weightState, "输入权重，可留空")
 
-        Text(
-            "文件名和头部名必须同时匹配才会使用此格式；未匹配文件继续使用常规处理。",
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            fontSize = 12.sp,
-            color = DictTheme.palette.text3,
-        )
-        if (!valid) {
-            Text(
-                "请填写名称、文件名、头部名、音节分隔符，并确认列号不同。",
-                modifier = Modifier.padding(horizontal = 12.dp),
-                fontSize = 12.sp,
-                color = DictTheme.palette.accent,
-            )
-        }
         TextButton(
             text = "保存",
             onClick = { onSave(draft) },
@@ -214,12 +192,17 @@ fun SpecialFormatEditScreen(
 
 @Composable
 private fun MiuixField(
-    label: String,
+    subtitle: String,
     state: androidx.compose.foundation.text.input.TextFieldState,
+    placeholder: String,
 ) {
+    SmallTitle(
+        text = subtitle,
+        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    )
     TextField(
         state = state,
-        label = label,
+        label = placeholder,
         useLabelAsPlaceholder = true,
         lineLimits = TextFieldLineLimits.SingleLine,
         modifier = Modifier

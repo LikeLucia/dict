@@ -96,9 +96,9 @@ dependencies {
     implementation("androidx.graphics:graphics-path:1.1.0")
     implementation(group = "", name = "quickjs-android-0.9.2-16kb", ext = "aar")
 
-    implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc01")
-    implementation("top.yukonga.miuix.kmp:miuix-glass:0.9.5-rc01")
-    implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc01")
-    implementation("top.yukonga.miuix.kmp:miuix-icons:0.9.5-rc01")
-    implementation("top.yukonga.miuix.kmp:miuix-glass-icons:0.9.5-rc01")
+    implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-glass:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-icons:0.9.5-rc02")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-icons:0.9.5-rc02")
 }

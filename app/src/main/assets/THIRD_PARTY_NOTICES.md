@@ -9,7 +9,7 @@
 ## 应用依赖与处理引擎
 
 - **Compose Multiplatform 与 AndroidX**：Compose Runtime、Compose Foundation、Compose UI、Compose Components Resources，以及 AndroidX Activity Compose、Core KTX、Lifecycle ViewModel Compose、DataStore Preferences、Graphics Path，均采用 Apache License 2.0。Graphics Path 使用的本地原生库包含 16 KB RELRO 对齐补丁。
-- **Miuix 0.9.5-rc01**：`miuix-ui`、`miuix-glass`、`miuix-preference`、`miuix-icons`、`miuix-glass-icons`，采用 Apache License 2.0。
+- **Miuix 0.9.5-rc02**：`miuix-ui`、`miuix-glass`、`miuix-preference`、`miuix-icons`、`miuix-glass-icons`，采用 Apache License 2.0。
 - **QuickJS**：QuickJS 2021-03-27 引擎采用 MIT License；`app.cash/quickjs-java` 包装采用 Apache License 2.0。本项目使用基于 app.cash 0.9.2 包装重新编译、用于 16 KB 页面兼容的本地 AAR（`app/libs/quickjs-android-0.9.2-16kb.aar`）。
 - **pinyin-pro 3.27.0**：MIT License，Copyright (c) 2022-present zh-lx。
 - **Kotlinx Coroutines / Kotlinx Serialization**：Apache License 2.0。
