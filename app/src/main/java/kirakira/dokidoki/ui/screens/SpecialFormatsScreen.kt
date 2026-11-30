@@ -218,7 +218,7 @@ fun SpecialFormatEditScreen(
         MiuixField(
             "词条例句（可选）",
             exampleState,
-            "粘贴一行词条，列间用 Tab 或 \t 分隔",
+            "粘贴一行词条，列间用 Tab 或 \\t 分隔",
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3),
         )
         exampleMessage?.let { message ->
