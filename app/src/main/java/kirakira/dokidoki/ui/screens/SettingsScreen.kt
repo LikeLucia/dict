@@ -462,7 +462,7 @@ private fun ColumnsDialog(word: Int, pinyin: Int, onDismiss: () -> Unit, onConfi
             Text("请输入 1–128 范围内的两个不同列号", fontSize = 11.sp, color = p.accent)
         }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TextButton(
@@ -500,7 +500,7 @@ private fun WeightDialog(weight: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
             Text("请输入 1–999999 的整数", fontSize = 11.sp, color = p.accent)
         }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TextButton(
