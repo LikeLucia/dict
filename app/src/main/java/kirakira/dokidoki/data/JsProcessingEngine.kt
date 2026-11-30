@@ -258,7 +258,7 @@ class JsProcessingEngine(context: Context) : ProcessingEngine {
         example: String,
         pinyinSeparator: String,
         auxiliarySeparator: String,
-        codePatterns: String,
+        alignFlypy: Boolean,
     ): Pair<Int, Int>? = withContext(quickJsDispatcher) {
         mutex.withLock {
             coroutineContext.ensureActive()
@@ -268,7 +268,7 @@ class JsProcessingEngine(context: Context) : ProcessingEngine {
             val result = js.evaluate(
                 "__detectSpecialFormatColumns(" + JSONObject.quote(example) + "," +
                     JSONObject.quote(pinyinSeparator) + "," + JSONObject.quote(auxiliarySeparator) + "," +
-                    JSONObject.quote(codePatterns) + ")",
+                    alignFlypy.toString() + ")",
             ) as? String ?: throw ProcessingException("例句识别返回为空")
             coroutineContext.ensureActive()
             if (result == "null") null else {

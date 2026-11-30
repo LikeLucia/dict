@@ -25,7 +25,7 @@ data class SpecialDictionaryFormat(
     val pinyinSeparator: String,
     val auxiliarySeparator: String,
     val weight: String = "",
-    val codePatterns: String = "",
+    val alignFlypy: Boolean = false,
 ) {
     fun isValid(): Boolean =
         id.isNotBlank() && name.isNotBlank() && fileNameMatch.isNotBlank() && headerName.isNotBlank() &&
@@ -33,19 +33,13 @@ data class SpecialDictionaryFormat(
             listOf(name, fileNameMatch, headerName, pinyinSeparator, auxiliarySeparator, weight)
                 .all { it.length <= 256 && '\n' !in it && '\r' !in it } &&
             listOf(pinyinSeparator, auxiliarySeparator).all { it.length <= 16 } &&
-            (weight.isBlank() || weight.toIntOrNull()?.let { it >= 0 } == true) && hasValidCodePatternBounds()
-
-    fun hasValidCodePatternBounds(): Boolean {
-        if (codePatterns.length > 4096) return false
-        val patterns = codePatterns.lineSequence().filter { it.isNotBlank() }.toList()
-        return patterns.size <= 32 && patterns.all { it.length <= 512 }
-    }
+            (weight.isBlank() || weight.toIntOrNull()?.let { it >= 0 } == true)
 
     fun toJsonObject(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("fileNameMatch", fileNameMatch)
         .put("headerName", headerName).put("wordColumn", wordColumn).put("codeColumn", codeColumn)
         .put("pinyinSeparator", pinyinSeparator).put("auxiliarySeparator", auxiliarySeparator).put("weight", weight)
-        .put("codePatterns", codePatterns)
+        .put("alignFlypy", alignFlypy)
 
     companion object {
         fun fromJsonObject(json: JSONObject): SpecialDictionaryFormat? {
@@ -54,7 +48,10 @@ data class SpecialDictionaryFormat(
                 id, json.optString("name"), json.optString("fileNameMatch"), json.optString("headerName"),
                 json.optInt("wordColumn", 1), json.optInt("codeColumn", 2),
                 json.optString("pinyinSeparator"), json.optString("auxiliarySeparator", ""),
-                json.optString("weight", ""), json.optString("codePatterns", ""),
+                json.optString("weight", ""),
+                // 旧正则只用于迁移开启状态，不再保存或执行；显式关闭优先。
+                if (json.has("alignFlypy")) json.optBoolean("alignFlypy", false)
+                else json.optString("codePatterns", "").isNotBlank(),
             ).takeIf { it.isValid() }
         }
     }

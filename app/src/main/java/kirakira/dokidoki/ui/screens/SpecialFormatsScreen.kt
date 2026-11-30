@@ -147,7 +147,7 @@ fun SpecialFormatEditScreen(
     format: SpecialDictionaryFormat,
     onBack: () -> Unit,
     onSave: (SpecialDictionaryFormat) -> Unit,
-    onDetectColumns: suspend (String, String, String, String) -> Pair<Int, Int>?,
+    onDetectColumns: suspend (String, String, String, Boolean) -> Pair<Int, Int>?,
     bottomPadding: Dp = 150.dp,
 ) {
     val nameState = rememberTextFieldState(initialText = format.name)
@@ -158,10 +158,7 @@ fun SpecialFormatEditScreen(
     val pinyinState = rememberTextFieldState(initialText = format.pinyinSeparator)
     val auxiliaryState = rememberTextFieldState(initialText = format.auxiliarySeparator)
     val weightState = rememberTextFieldState(initialText = format.weight)
-    val codePatternsState = rememberTextFieldState(initialText = format.codePatterns)
-    val codePatternsText = codePatternsState.text.toString()
-    var validatedCodePatterns by remember { mutableStateOf<String?>(null) }
-    var codePatternsError by remember { mutableStateOf<String?>(null) }
+    var alignFlypy by remember { mutableStateOf(format.alignFlypy) }
     val exampleState = rememberTextFieldState()
     var exampleMessage by remember { mutableStateOf<String?>(null) }
     val exampleText = exampleState.text.toString()
@@ -176,40 +173,32 @@ fun SpecialFormatEditScreen(
         pinyinSeparator = pinyinState.text.toString(),
         auxiliarySeparator = auxiliaryState.text.toString(),
         weight = weightState.text.toString().trim(),
-        codePatterns = codePatternsText,
+        alignFlypy = alignFlypy,
     )
-    val valid = draft.isValid() && (codePatternsText.isBlank() ||
-        (validatedCodePatterns == codePatternsText && codePatternsError == null))
+    val valid = draft.isValid()
     val blankSpace = LocalConfiguration.current.screenHeightDp.dp * 0.2f
 
-    LaunchedEffect(exampleText, examplePinyinSeparator, exampleAuxiliarySeparator, codePatternsText) {
+    LaunchedEffect(exampleText, examplePinyinSeparator, exampleAuxiliarySeparator, alignFlypy) {
         exampleMessage = null
-        codePatternsError = null
-        if (!draft.hasValidCodePatternBounds()) {
-            codePatternsError = "正则最多 32 条，每条不超过 512 字符，总计不超过 4096 字符"
-            return@LaunchedEffect
-        }
-        if (exampleText.isBlank() && codePatternsText.isBlank()) return@LaunchedEffect
+        if (exampleText.isBlank()) return@LaunchedEffect
         // 识别期间若手动改过列号，不用较晚返回的识别结果覆盖它。
         val previousWord = wordState.text.toString()
         val previousCode = codeState.text.toString()
         delay(250)
         if (exampleText.isNotBlank()) exampleMessage = "正在识别列号…"
         try {
-            // 空例句仍用同一个 JS 解析器校验正则，避免 Kotlin/QuickJS 语法差异。
             val columns = onDetectColumns(
                 exampleText.takeIf { it.length <= 4096 } ?: "",
                 examplePinyinSeparator,
                 exampleAuxiliarySeparator,
-                codePatternsText,
+                alignFlypy,
             )
-            validatedCodePatterns = codePatternsText
             if (exampleText.isBlank()) return@LaunchedEffect
             exampleMessage = when {
                 exampleText.length > 4096 -> "例句最多 4096 个字符，请只粘贴一行词条"
                 wordState.text.toString() != previousWord || codeState.text.toString() != previousCode ->
                     "已保留手动列号；修改例句可重新识别"
-                columns == null -> "无法唯一识别，请检查 Tab 分列、音节分隔符或正则，或手动填写列号"
+                columns == null -> "无法唯一识别，请检查 Tab 分列、音节分隔符或编码，或手动填写列号"
                 else -> {
                     wordState.setTextAndPlaceCursorAtEnd(columns.first.toString())
                     codeState.setTextAndPlaceCursorAtEnd(columns.second.toString())
@@ -219,13 +208,7 @@ fun SpecialFormatEditScreen(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            exampleMessage = null
-            if (codePatternsText.isNotBlank()) {
-                codePatternsError = error.message?.lineSequence()?.firstOrNull()?.take(180)
-                    ?: "正则校验失败，请检查表达式后重试"
-            } else {
-                exampleMessage = "暂时无法识别，请手动填写列号"
-            }
+            exampleMessage = "暂时无法识别，请手动填写列号"
         }
     }
 
@@ -255,17 +238,19 @@ fun SpecialFormatEditScreen(
         MiuixField("编码列（1-128）", codeState, "输入编码所在列号")
         MiuixField("音节分隔符", pinyinState, "输入音节分隔符")
         MiuixField("辅助码分隔符（可留空）", auxiliaryState, "输入辅助码分隔符")
-        MiuixField(
-            "拼音列格式正则（可选，一行一条）",
-            codePatternsState,
-            "例如：^[a-z]{2}u$（不加 /）",
-            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 3, maxHeightInLines = 6),
-        )
+        DictCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            SettingsRow(
+                title = "小鹤双拼逐段对齐识别",
+                switchOn = alignFlypy,
+                onSwitch = { alignFlypy = it },
+                last = true,
+            )
+        }
         Text(
-            text = codePatternsError ?: if (codePatternsText.isNotBlank() && validatedCodePatterns != codePatternsText)
-                "正在校验正则…" else "任意一条完整匹配即保留原编码；留空使用原规则。",
+            text = "逐字核对汉字的候选读音与小鹤两码，英文、数字按原文对应；支持连写或配置的音节分隔符。" +
+                "完整匹配保留编码；有歧义、缺读音或超限时跳过替换。简码、辅码扩展不作推断。",
             fontSize = 12.sp,
-            color = if (codePatternsError != null) DictTheme.palette.accent else DictTheme.palette.text2,
+            color = DictTheme.palette.text2,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         )
         MiuixField("权重（可留空）", weightState, "输入权重，可留空")

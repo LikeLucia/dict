@@ -480,8 +480,8 @@ class MainViewModel(
         example: String,
         pinyinSeparator: String,
         auxiliarySeparator: String,
-        codePatterns: String,
-    ): Pair<Int, Int>? = engine.detectSpecialFormatColumns(example, pinyinSeparator, auxiliarySeparator, codePatterns)
+        alignFlypy: Boolean,
+    ): Pair<Int, Int>? = engine.detectSpecialFormatColumns(example, pinyinSeparator, auxiliarySeparator, alignFlypy)
 
     fun saveSpecialFormat(format: SpecialDictionaryFormat) {
         if (!format.isValid()) return
