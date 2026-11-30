@@ -238,7 +238,8 @@ fun SpecialFormatEditScreen(
         MiuixField("编码列（1-128）", codeState, "输入编码所在列号")
         MiuixField("音节分隔符", pinyinState, "输入音节分隔符")
         MiuixField("辅助码分隔符（可留空）", auxiliaryState, "输入辅助码分隔符")
-        DictCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        MiuixField("权重（可留空）", weightState, "输入权重，可留空")
+        DictCard(Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, end = 12.dp)) {
             SettingsRow(
                 title = "小鹤双拼逐段对齐识别",
                 switchOn = alignFlypy,
@@ -246,14 +247,6 @@ fun SpecialFormatEditScreen(
                 last = true,
             )
         }
-        Text(
-            text = "逐字核对汉字的候选读音与小鹤两码，英文、数字按原文对应；支持连写或配置的音节分隔符。" +
-                "完整匹配保留编码；有歧义、缺读音或超限时跳过替换。简码、辅码扩展不作推断。",
-            fontSize = 12.sp,
-            color = DictTheme.palette.text2,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        )
-        MiuixField("权重（可留空）", weightState, "输入权重，可留空")
 
         TextButton(
             text = "保存",
