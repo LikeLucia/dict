@@ -46,10 +46,10 @@ import kirakira.dokidoki.ui.components.DropdownAnchor
 import kirakira.dokidoki.ui.components.captureDropdownAnchor
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.theme.DictTheme
+import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.SwitchDefaults
 import top.yukonga.miuix.kmp.basic.Text
@@ -444,31 +444,41 @@ private fun ColumnsDialog(word: Int, pinyin: Int, onDismiss: () -> Unit, onConfi
     OverlayDialog(
         show = true,
         title = "词语列 / 拼音列",
+        summary = "分别设置词语和拼音所在列，列号需在 1–128 且不能相同。",
         onDismissRequest = onDismiss,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            MiuixNumberField("词语列", wordState, Modifier.weight(1f))
-            MiuixNumberField("拼音列", pinyinState, Modifier.weight(1f))
+            MiuixNumberField("词语列", wordState, Modifier.weight(1f), maxDigits = 3)
+            MiuixNumberField("拼音列", pinyinState, Modifier.weight(1f), maxDigits = 3)
         }
         if (!valid) {
             Spacer(Modifier.height(8.dp))
             Text("请输入 1–128 范围内的两个不同列号", fontSize = 11.sp, color = p.accent)
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            horizontalArrangement = Arrangement.End,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            TextButton(text = "取消", onClick = onDismiss)
-            Spacer(Modifier.width(12.dp))
-            TextButton(
-                text = "确定",
-                enabled = valid,
-                colors = ButtonDefaults.textButtonColorsPrimary(),
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f).height(56.dp),
+                cornerRadius = 28.dp,
+                colors = ButtonDefaults.buttonColors(),
+            ) {
+                Text("取消", fontSize = 16.sp)
+            }
+            Button(
                 onClick = { onConfirm(w!!, py!!) },
-            )
+                enabled = valid,
+                modifier = Modifier.weight(1f).height(56.dp),
+                cornerRadius = 28.dp,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Text("确定", fontSize = 16.sp)
+            }
         }
     }
 }
@@ -483,6 +493,7 @@ private fun WeightDialog(weight: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
     OverlayDialog(
         show = true,
         title = "权重",
+        summary = "设置默认权重，需输入 1–999999 的整数。",
         onDismissRequest = onDismiss,
     ) {
         MiuixNumberField("权重", weightState, Modifier.fillMaxWidth(), maxDigits = 6)
@@ -491,17 +502,26 @@ private fun WeightDialog(weight: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
             Text("请输入 1–999999 的整数", fontSize = 11.sp, color = p.accent)
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            horizontalArrangement = Arrangement.End,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            TextButton(text = "取消", onClick = onDismiss)
-            Spacer(Modifier.width(12.dp))
-            TextButton(
-                text = "确定",
-                enabled = valid,
-                colors = ButtonDefaults.textButtonColorsPrimary(),
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f).height(56.dp),
+                cornerRadius = 28.dp,
+                colors = ButtonDefaults.buttonColors(),
+            ) {
+                Text("取消", fontSize = 16.sp)
+            }
+            Button(
                 onClick = { onConfirm(value!!) },
-            )
+                enabled = valid,
+                modifier = Modifier.weight(1f).height(56.dp),
+                cornerRadius = 28.dp,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Text("确定", fontSize = 16.sp)
+            }
         }
     }
 }
@@ -511,12 +531,11 @@ private fun MiuixNumberField(
     label: String,
     state: androidx.compose.foundation.text.input.TextFieldState,
     modifier: Modifier = Modifier,
-    maxDigits: Int = 3,
+    maxDigits: Int = 6,
 ) {
     TextField(
         state = state,
         label = label,
-        useLabelAsPlaceholder = true,
         inputTransformation = InputTransformation {
             if (asCharSequence().length > maxDigits || asCharSequence().any { !it.isDigit() }) {
                 revertAllChanges()
@@ -524,6 +543,6 @@ private fun MiuixNumberField(
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         lineLimits = TextFieldLineLimits.SingleLine,
-        modifier = modifier,
+        modifier = modifier.height(80.dp),
     )
 }

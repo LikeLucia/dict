@@ -29,9 +29,9 @@ import kirakira.dokidoki.data.SpecialDictionaryFormat
 import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.DictTopBar
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
-import kirakira.dokidoki.ui.components.SectionHeader
 import kirakira.dokidoki.ui.theme.DictTheme
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -39,6 +39,8 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.glass.Add
+import top.yukonga.miuix.kmp.icon.extended.Delete
+import top.yukonga.miuix.kmp.icon.extended.Edit
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 
 @Composable
@@ -72,7 +74,6 @@ fun SpecialFormatsScreen(
     ) {
         if (state.specialProfiles.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
-            SectionHeader("格式列表")
             state.specialProfiles.forEach { format ->
                 SpecialFormatItem(format, { onEdit(format) }, { deleteTarget = format })
                 Spacer(Modifier.height(12.dp))
@@ -102,22 +103,36 @@ private fun SpecialFormatItem(
 ) {
     val p = DictTheme.palette
     DictCard(Modifier.fillMaxWidth().padding(horizontal = 24.dp).clickable(onClick = onEdit)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Text(format.name, fontSize = 17.sp, color = p.text)
-            Spacer(Modifier.height(4.dp))
-            Text("文件名：${format.fileNameMatch}", fontSize = 12.sp, color = p.text2, maxLines = 1)
-            Text("头部名：${format.headerName}", fontSize = 12.sp, color = p.text2, maxLines = 1)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                "列 ${format.wordColumn}/${format.codeColumn} · 音节 ${format.pinyinSeparator} · 权重 ${format.weight.ifBlank { "不写" }}",
-                fontSize = 12.sp,
-                color = p.text3,
+                text = format.name,
+                fontSize = 17.sp,
+                color = p.text,
                 maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(text = "编辑", onClick = onEdit)
-                Spacer(Modifier.width(8.dp))
-                TextButton(text = "删除", onClick = onDelete)
+            IconButton(onClick = onEdit) {
+                Icon(
+                    imageVector = MiuixIcons.Edit,
+                    contentDescription = "编辑配置",
+                    modifier = Modifier.size(20.dp),
+                    tint = p.text2,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = MiuixIcons.Delete,
+                    contentDescription = "删除配置",
+                    modifier = Modifier.size(20.dp),
+                    tint = p.text2,
+                )
             }
         }
     }
