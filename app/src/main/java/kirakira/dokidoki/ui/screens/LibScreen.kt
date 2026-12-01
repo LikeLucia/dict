@@ -126,8 +126,13 @@ fun LibScreen(
     var selectionMenuEntries by remember { mutableStateOf(emptyList<DropdownEntry>()) }
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
+    // 只读取当前仍在管理列表、且辅助码分隔符为空的配置；不改动文件的处理快照。
+    val specialFormatIds = remember(state.specialProfiles) {
+        state.specialProfiles.filter { it.auxiliarySeparator.isEmpty() }.map { it.id }.toSet()
+    }
     // 标签 = 全部 + 文件格式 + 处理标记；统一在一行里横向滑动。
-    val filterLabels = remember { LIBRARY_FILTERS.map { it.label } }
+    val libraryFilters = remember(specialFormatIds) { buildLibraryFilters(specialFormatIds) }
+    val filterLabels = remember(libraryFilters) { libraryFilters.map { it.label } }
     var highlightedId by remember { mutableStateOf<String?>(null) }
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     var searchFocusRequest by remember { mutableIntStateOf(0) }
@@ -186,10 +191,10 @@ fun LibScreen(
                 .map { it.first }
         }
     }
-    val visibleFiles = remember(orderedFiles, query, selectedFilter, state.sortDescending) {
+    val visibleFiles = remember(orderedFiles, query, selectedFilter, state.sortDescending, libraryFilters) {
         val noQuery = query.isBlank()
-        val spec = LIBRARY_FILTERS.getOrNull(selectedFilter) ?: LIBRARY_FILTERS.first()
-        val filtered = if (noQuery && spec === LIBRARY_FILTERS.first()) orderedFiles else orderedFiles.filter { file ->
+        val spec = libraryFilters.getOrNull(selectedFilter) ?: libraryFilters.first()
+        val filtered = if (noQuery && spec === libraryFilters.first()) orderedFiles else orderedFiles.filter { file ->
             (noQuery || file.name.contains(query, ignoreCase = true)) && spec.matches(file)
         }
         if (state.sortDescending) filtered.asReversed() else filtered
@@ -318,6 +323,7 @@ fun LibScreen(
                 ) { index, file ->
                     LibRow(
                         file = file,
+                        special = file.hasSpecialMarker(specialFormatIds),
                         first = index == 0,
                         last = index == visibleFiles.lastIndex,
                         selectionMode = state.selectionMode,
@@ -452,7 +458,11 @@ private fun SearchBar(
 /** 词库页的一个筛选标签：文案 + 命中条件。 */
 private class LibraryFilter(val label: String, val matches: (DictFile) -> Boolean)
 
-private val LIBRARY_FILTERS = listOf(
+/** 文件沿用导入时的配置关联，但标记条件读取当前管理列表。 */
+private fun DictFile.hasSpecialMarker(specialFormatIds: Set<String>): Boolean =
+    specialFormat?.let { it.id in specialFormatIds } == true
+
+private fun buildLibraryFilters(specialFormatIds: Set<String>) = listOf(
     LibraryFilter("全部") { true },
     LibraryFilter("YAML") { it.name.endsWith(".yaml", true) || it.name.endsWith(".yml", true) },
     LibraryFilter("TXT") { it.name.endsWith(".txt", true) },
@@ -462,6 +472,7 @@ private val LIBRARY_FILTERS = listOf(
     LibraryFilter("拼音") { it.status == FileStatus.PINYIN_DONE },
     LibraryFilter("辅助码") { it.status == FileStatus.AUX_DONE },
     LibraryFilter("多音字") { it.polyphonicHandled },
+    LibraryFilter("特殊") { it.hasSpecialMarker(specialFormatIds) },
     LibraryFilter("删辅") { it.status == FileStatus.AUX_STRIPPED },
     LibraryFilter("取消") { it.status == FileStatus.CANCELLED },
 )
@@ -534,6 +545,7 @@ private fun EmptyLibraryCard() {
 @Composable
 private fun LibRow(
     file: DictFile,
+    special: Boolean,
     first: Boolean,
     last: Boolean,
     selectionMode: Boolean,
@@ -634,6 +646,11 @@ private fun LibRow(
                 // 手动替换过多音字拼音的文件额外带一个标记，不覆盖原有处理状态。
                 if (file.polyphonicHandled) {
                     PolyphonicBadge()
+                    Spacer(Modifier.width(6.dp))
+                }
+                // 特殊是额外标记，不覆盖多音字和原有处理状态。
+                if (special) {
+                    StatusBadge("特殊", highlighted = true)
                     Spacer(Modifier.width(6.dp))
                 }
                 // 空文案的状态（如旧记录里的已导出）不渲染徽章。
