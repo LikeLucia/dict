@@ -33,7 +33,6 @@ import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.theme.DictTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -177,7 +176,7 @@ fun SpecialFormatEditScreen(
         alignFlypy = alignFlypy,
     )
     val valid = draft.isValid()
-    val blankSpace = LocalConfiguration.current.screenHeightDp.dp * 0.06f
+    val blankSpace = LocalConfiguration.current.screenHeightDp.dp * 0.04f
 
     LaunchedEffect(exampleText, examplePinyinSeparator, exampleAuxiliarySeparator, alignFlypy, wordColumn, codeColumn) {
         exampleMessage = null
@@ -232,11 +231,6 @@ fun SpecialFormatEditScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
-        BasicComponent(
-            title = "词语列 / 编码列",
-            summary = "跟随全局设置：$wordColumn / $codeColumn",
-            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        )
         if (!alignFlypy) {
             MiuixField("音节分隔符", pinyinState, "输入音节分隔符")
             MiuixField("辅助码分隔符（可留空）", auxiliaryState, "输入辅助码分隔符")

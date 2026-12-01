@@ -382,6 +382,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 SettingsMenu.TONE -> ToneMode.entries.map { it.label } to state.tone.ordinal
                                                                 SettingsMenu.INPUT_ENCODING -> InputEncoding.entries.map { it.label } to state.inputEncoding.ordinal
                                                                 SettingsMenu.EXPORT_CONFLICT -> ExportConflictMode.entries.map { it.label } to state.exportConflictMode.ordinal
+                                                                SettingsMenu.MULTI_FILE_EXPORT -> MultiFileExportMode.entries.map { it.label } to state.multiFileExportMode.ordinal
                                                             }
                                                             dropdown = DropdownSpec(
                                                                 anchor = anchor,
@@ -399,7 +400,6 @@ fun DictApp(viewModel: MainViewModel) {
                                                         onReplacePinyin = viewModel::setReplacePinyin,
                                                         onSetColumns = viewModel::setColumns,
                                                         onSetWeight = viewModel::setWeight,
-                                                        onSetMultiFileExportMode = viewModel::setMultiFileExportMode,
                                                         onPickExportDirectory = {
                                                             val initial = state.exportDirectoryUri?.let(Uri::parse)
                                                                 ?: Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload")
@@ -558,6 +558,7 @@ fun DictApp(viewModel: MainViewModel) {
                                         "TONE" -> viewModel.setTone(ToneMode.entries[index])
                                         "INPUT_ENCODING" -> viewModel.setInputEncoding(InputEncoding.entries[index])
                                         "EXPORT_CONFLICT" -> viewModel.setExportConflictMode(ExportConflictMode.entries[index])
+                                        "MULTI_FILE_EXPORT" -> viewModel.setMultiFileExportMode(MultiFileExportMode.entries[index])
                                     }
                                     dropdown = null
                                 },

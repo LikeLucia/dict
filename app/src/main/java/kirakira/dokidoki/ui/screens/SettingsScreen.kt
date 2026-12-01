@@ -25,12 +25,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -39,7 +43,6 @@ import androidx.compose.ui.unit.sp
 import kirakira.dokidoki.data.AuxType
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.InputEncoding
-import kirakira.dokidoki.data.MultiFileExportMode
 import kirakira.dokidoki.data.ProcessMode
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.data.ToneMode
@@ -50,10 +53,11 @@ import kirakira.dokidoki.ui.components.DropdownAnchor
 import kirakira.dokidoki.ui.components.captureDropdownAnchor
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.theme.DictTheme
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.Switch
@@ -65,8 +69,9 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-enum class SettingsMenu { THEME, AUX_TYPE, TONE, INPUT_ENCODING, EXPORT_CONFLICT }
+enum class SettingsMenu { THEME, AUX_TYPE, TONE, INPUT_ENCODING, EXPORT_CONFLICT, MULTI_FILE_EXPORT }
 
 @Composable
 fun SettingsScreen(
@@ -79,7 +84,6 @@ fun SettingsScreen(
     onReplacePinyin: (Boolean) -> Unit,
     onSetColumns: (Int, Int) -> Unit,
     onSetWeight: (Int) -> Unit,
-    onSetMultiFileExportMode: (MultiFileExportMode) -> Unit,
     onPickExportDirectory: () -> Unit,
     onAbout: () -> Unit,
     onOpenThemeSettings: () -> Unit,
@@ -92,6 +96,8 @@ fun SettingsScreen(
     val toneAnchor = remember { DropdownAnchor() }
     val encodingAnchor = remember { DropdownAnchor() }
     val exportConflictAnchor = remember { DropdownAnchor() }
+    val multiFileExportAnchor = remember { DropdownAnchor() }
+    val hapticFeedback = LocalHapticFeedback.current
     var columnsDialog by remember { mutableStateOf(false) }
     var weightDialog by remember { mutableStateOf(false) }
 
@@ -149,6 +155,7 @@ fun SettingsScreen(
                     value = state.auxType.label,
                     valueColor = p.accent,
                     holdDownState = openedMenu == SettingsMenu.AUX_TYPE,
+                    useMiuixDropdownArrow = true,
                     modifier = Modifier.captureDropdownAnchor(auxAnchor),
                     onClick = {
                         onOpenMenu(SettingsMenu.AUX_TYPE, auxAnchor.bounds())
@@ -191,6 +198,7 @@ fun SettingsScreen(
                     value = state.tone.label,
                     valueColor = p.accent,
                     holdDownState = openedMenu == SettingsMenu.TONE,
+                    useMiuixDropdownArrow = true,
                     modifier = Modifier.captureDropdownAnchor(toneAnchor),
                     onClick = {
                         onOpenMenu(SettingsMenu.TONE, toneAnchor.bounds())
@@ -206,6 +214,7 @@ fun SettingsScreen(
                     value = state.inputEncoding.label,
                     valueColor = p.accent,
                     holdDownState = openedMenu == SettingsMenu.INPUT_ENCODING,
+                    useMiuixDropdownArrow = true,
                     modifier = Modifier.captureDropdownAnchor(encodingAnchor),
                     onClick = {
                         onOpenMenu(SettingsMenu.INPUT_ENCODING, encodingAnchor.bounds())
@@ -243,17 +252,33 @@ fun SettingsScreen(
                     value = state.exportConflictMode.label,
                     valueColor = p.accent,
                     holdDownState = openedMenu == SettingsMenu.EXPORT_CONFLICT,
+                    useMiuixDropdownArrow = true,
                     modifier = Modifier.captureDropdownAnchor(exportConflictAnchor),
                     onClick = {
                         onOpenMenu(SettingsMenu.EXPORT_CONFLICT, exportConflictAnchor.bounds())
                     },
                 )
-                OverlayDropdownPreference(
+                BasicComponent(
                     title = "文件多选导出",
-                    items = MultiFileExportMode.entries.map { it.label },
-                    selectedIndex = state.multiFileExportMode.ordinal,
+                    modifier = Modifier.captureDropdownAnchor(multiFileExportAnchor),
                     insideMargin = PaddingValues(start = 10.dp, top = 14.dp, end = 16.dp, bottom = 14.dp),
-                    onSelectedIndexChange = { onSetMultiFileExportMode(MultiFileExportMode.entries[it]) },
+                    holdDownState = openedMenu == SettingsMenu.MULTI_FILE_EXPORT,
+                    role = Role.DropdownList,
+                    endActions = {
+                        val actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions
+                        Text(
+                            text = state.multiFileExportMode.label,
+                            modifier = Modifier.padding(end = 8.dp).align(Alignment.CenterVertically).weight(1f, fill = false),
+                            fontSize = MiuixTheme.textStyles.body2.fontSize,
+                            color = actionColor,
+                            textAlign = TextAlign.End,
+                        )
+                        DropdownArrowEndAction(actionColor = actionColor)
+                    },
+                    onClick = {
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onOpenMenu(SettingsMenu.MULTI_FILE_EXPORT, multiFileExportAnchor.bounds())
+                    },
                 )
             }
         }
@@ -308,6 +333,7 @@ internal fun SettingsRow(
     switchOn: Boolean? = null,
     holdDownState: Boolean = false,
     upDownArrow: Boolean = true,
+    useMiuixDropdownArrow: Boolean = false,
     last: Boolean = false,
     miuixIndication: Boolean = false,
     modifier: Modifier = Modifier,
@@ -356,12 +382,16 @@ internal fun SettingsRow(
                 )
                 if (onClick != null) {
                     Spacer(Modifier.width(8.dp))
-                    Icon(
-                        if (upDownArrow) MiuixIcons.Symbol.Sort1.toImageVector() else MiuixIcons.Symbol.ChevronForward.toImageVector(),
-                        contentDescription = null,
-                        modifier = if (upDownArrow) Modifier.size(13.dp) else Modifier.size(width = 9.dp, height = 13.dp),
-                        tint = p.text3,
-                    )
+                    if (useMiuixDropdownArrow) {
+                        DropdownArrowEndAction(actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions)
+                    } else {
+                        Icon(
+                            if (upDownArrow) MiuixIcons.Symbol.Sort1.toImageVector() else MiuixIcons.Symbol.ChevronForward.toImageVector(),
+                            contentDescription = null,
+                            modifier = if (upDownArrow) Modifier.size(13.dp) else Modifier.size(width = 9.dp, height = 13.dp),
+                            tint = p.text3,
+                        )
+                    }
                 }
             }
         }
