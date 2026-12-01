@@ -231,7 +231,7 @@ jobs:
 
       - name: Upload APK artifact
         if: ${{ steps.mode.outputs.publish != 'true' }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: kirakira-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}
           path: |
