@@ -39,6 +39,7 @@ on:
     branches:
       - main
       - feature/special-dictionary-profiles
+      - feature/polyphonic-write-scope
     # 版本号回写只改 version.properties，不触发新的构建，避免自我循环。
     paths-ignore:
       - version.properties
@@ -55,7 +56,8 @@ jobs:
     if: >-
       github.actor != 'github-actions[bot]' &&
       (github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/feature/special-dictionary-profiles')
+       github.ref == 'refs/heads/feature/special-dictionary-profiles' ||
+       github.ref == 'refs/heads/feature/polyphonic-write-scope')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
