@@ -58,13 +58,14 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Book
+import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
-import top.yukonga.miuix.kmp.icon.symbol.HomeButton
+import top.yukonga.miuix.kmp.icon.symbol.Desktop
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import kirakira.dokidoki.ui.theme.DictTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
@@ -505,8 +506,8 @@ fun StatusBadge(text: String, highlighted: Boolean, modifier: Modifier = Modifie
 fun DictBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val items = remember {
         listOf(
-            GlassNavigationItem(MiuixIcons.Symbol.HomeButton.toImageVector(), "首页"),
-            GlassNavigationItem(MiuixIcons.Symbol.Book.toImageVector(), "词库"),
+            GlassNavigationItem(MiuixIcons.Symbol.Desktop.toImageVector(), "首页"),
+            GlassNavigationItem(MiuixIcons.Symbol.BookCourseSchedule.toImageVector(weight = SymbolWeights.Regular), "词库"),
             GlassNavigationItem(MiuixIcons.Symbol.DigitalStatistics.toImageVector(), "详情"),
             GlassNavigationItem(MiuixIcons.Symbol.Settings.toImageVector(), "设置"),
         )
