@@ -126,6 +126,29 @@ function __flypyCodes(character){
  return codes;
 }
 
+// 返回 match / mismatch / ambiguous / unsupported；后两种不能当作未匹配而回退改写。
+function __alignFlypyCode(word,code){
+ const units=segmentWord(word);
+ if(!units.length||!units.some(unit=>unit.han)||!code)return 'mismatch';
+ if(units.length>256||word.length>16384||code.length>16384)return 'unsupported';
+ let positions=new Map([[0,1]]),work=0;
+ for(let ui=0;ui<units.length;ui++){
+  const unit=units[ui],candidates=unit.han?__flypyCodes(unit.text):[unit.text],next=new Map();
+  if(!candidates.length)return 'unsupported';
+  for(const [offset,ways] of positions){
+   const ends=new Set();
+   for(const candidate of candidates){
+    if(++work>65536)return 'unsupported';
+    if(!code.startsWith(candidate,offset))continue;
+    ends.add(offset+candidate.length);
+   }
+   for(const end of ends)next.set(end,Math.min(2,(next.get(end)||0)+ways));
+  }
+  if(!next.size)return 'mismatch';positions=next;
+ }
+ const count=positions.get(code.length)||0;
+ return count===1?'match':count>1?'ambiguous':'mismatch';
+}
 function generateFlypyCodeData(word){
  const units=segmentWord(word);
  if(!units.length||!units.some(unit=>unit.han))return null;
