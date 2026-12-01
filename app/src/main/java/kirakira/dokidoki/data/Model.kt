@@ -146,6 +146,10 @@ data class AmbiguousReading(
     val toneUnspecified: Boolean = false,
     /** 该字在本行词语里的音节下标（引擎输出，用于替换拼音时定位）。 */
     val index: Int = -1,
+    /** Exact value to write for each displayed alternative; Flypy entries store two-key codes. */
+    val replacementValues: Map<String, String> = emptyMap(),
+    /** Alternatives the configured encoding cannot distinguish or emit. */
+    val unavailableOthers: List<String> = emptyList(),
 )
 
 data class AmbiguousEntry(

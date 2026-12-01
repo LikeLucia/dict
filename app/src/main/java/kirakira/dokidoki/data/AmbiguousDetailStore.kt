@@ -1,11 +1,16 @@
 package kirakira.dokidoki.data
 
 import android.os.StatFs
+import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.FileInputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.io.PushbackReader
+import java.io.BufferedWriter
 import java.io.InputStream
 import java.io.DataOutputStream
 import java.io.ByteArrayOutputStream
@@ -163,6 +168,9 @@ internal class AmbiguousDetailWriter(private val directory: File) : AutoCloseabl
  * 其余音节与权重等其它列。
  */
 internal object OutputLinePatcher {
+    private data class Span(val start: Int, val end: Int)
+    private const val MAX_PATCH_LINE_CHARS = 256 * 1024
+
     fun replaceReading(
         output: File,
         line: Int,
@@ -170,44 +178,178 @@ internal object OutputLinePatcher {
         syllableIndex: Int,
         reading: String,
         auxSeparator: String,
+        wordColumn: Int = 1,
+        tokenSeparator: String? = null,
+        alignFlypy: Boolean = false,
+        replacementValue: String? = null,
+        expectedValue: String? = null,
     ): Boolean {
-        if (line < 1 || pinyinColumn < 1 || syllableIndex < 0 || reading.isEmpty()) return false
+        if (line < 1 || pinyinColumn < 1 || wordColumn < 1 || syllableIndex < 0 || reading.isEmpty()) return false
         if (!output.isFile) return false
-        // readLines 返回只读 List，这里需要可变副本才能替换目标行。
-        val lines = output.readLines(Charsets.UTF_8).toMutableList()
-        if (line > lines.size) return false
-        val index = line - 1
-        val raw = lines[index]
-        if (!raw.contains('\t')) return false
-        val fields = raw.split('\t').toMutableList()
-        val column = pinyinColumn - 1
-        if (column >= fields.size) return false
-        val original = fields[column]
-        val tokens = original.split(Regex("[\\s'’]+")).filter { it.isNotEmpty() }
-        if (syllableIndex >= tokens.size) return false
-        val target = tokens[syllableIndex]
-        val suffix = target.substringAfter(auxSeparator, "")
-        val replaced = reading + if (suffix.isEmpty()) "" else auxSeparator + suffix
-        if (replaced == target) return false
-        var seen = -1
-        val rebuilt = original.replace(Regex("[^\\s'’]+")) { match ->
-            seen++
-            if (seen == syllableIndex) replaced else match.value
-        }
-        if (rebuilt == original) return false
-        fields[column] = rebuilt
-        lines[index] = fields.joinToString("\t")
-        val temp = File(output.parentFile, output.name + ".patch")
+        val parent = output.parentFile ?: return false
+        val temp = File.createTempFile("dict-patch-", ".tmp", parent)
+        var changed = false
         try {
-            temp.writeText(lines.joinToString("\n"), Charsets.UTF_8)
-            if (!temp.renameTo(output)) {
-                temp.copyTo(output, overwrite = true)
-                temp.delete()
+            PushbackReader(InputStreamReader(FileInputStream(output), StandardCharsets.UTF_8), 1).use { reader ->
+                BufferedWriter(
+                    OutputStreamWriter(SpaceCheckingOutputStream(FileOutputStream(temp), parent), StandardCharsets.UTF_8),
+                    64 * 1024,
+                ).use { writer ->
+                    val currentLine = StringBuilder()
+                    var lineNumber = 0
+                    fun emit(delimiter: String) {
+                        lineNumber++
+                        val original = currentLine.toString()
+                        val replacement = if (lineNumber == line) {
+                            replaceLine(original, pinyinColumn, wordColumn, syllableIndex, reading,
+                                auxSeparator, tokenSeparator, alignFlypy, replacementValue, expectedValue)
+                        } else null
+                        if (replacement != null && replacement != original) {
+                            writer.write(replacement)
+                            changed = true
+                        } else writer.write(original)
+                        writer.write(delimiter)
+                        currentLine.setLength(0)
+                    }
+                    while (true) {
+                        val value = reader.read()
+                        if (value < 0) break
+                        when (value.toChar()) {
+                            '\r' -> {
+                                val next = reader.read()
+                                if (next == '\n'.code) emit("\r\n") else {
+                                    emit("\r")
+                                    if (next >= 0) reader.unread(next)
+                                }
+                            }
+                            '\n' -> emit("\n")
+                            else -> {
+                                if (currentLine.length >= MAX_PATCH_LINE_CHARS) throw java.io.IOException("目标行超过 256 KiB，未写入")
+                                currentLine.append(value.toChar())
+                            }
+                        }
+                    }
+                    if (currentLine.isNotEmpty()) emit("")
+                }
             }
+            if (!changed) return false
+            commitAtomically(output, temp, parent)
+            return true
         } finally {
             if (temp.exists()) temp.delete()
         }
-        return true
+    }
+
+    private fun replaceLine(
+        raw: String, pinyinColumn: Int, wordColumn: Int, syllableIndex: Int, reading: String,
+        auxSeparator: String, tokenSeparator: String?, alignFlypy: Boolean,
+        replacementValue: String?, expectedValue: String?,
+    ): String? {
+        val wordSpan = fieldSpan(raw, wordColumn - 1) ?: return null
+        val codeSpan = fieldSpan(raw, pinyinColumn - 1) ?: return null
+        val word = raw.substring(wordSpan.start, wordSpan.end).removePrefix("\uFEFF")
+        val code = raw.substring(codeSpan.start, codeSpan.end)
+        val updated = if (alignFlypy) {
+            val targetCode = replacementValue?.takeIf { it.matches(Regex("[a-z]{2}")) } ?: return null
+            val expectedCode = expectedValue?.takeIf { it.matches(Regex("[a-z]{2}")) } ?: return null
+            val offset = flypyOffset(word, syllableIndex) ?: return null
+            if (offset + 2 > code.length || code.substring(offset, offset + 2) != expectedCode) return null
+            if (targetCode == expectedCode) return null
+            code.substring(0, offset) + targetCode + code.substring(offset + 2)
+        } else {
+            val span = tokenSpans(code, tokenSeparator).getOrNull(syllableIndex) ?: return null
+            val token = code.substring(span.start, span.end)
+            val auxAt = if (auxSeparator.isEmpty()) -1 else token.indexOf(auxSeparator)
+            val base = if (auxAt >= 0) token.substring(0, auxAt) else token
+            if (expectedValue != null && base != expectedValue) return null
+            val value = replacementValue ?: reading
+            if (value.isEmpty() || value == base) return null
+            val suffix = if (auxAt >= 0) token.substring(auxAt) else ""
+            code.substring(0, span.start) + value + suffix + code.substring(span.end)
+        }
+        if (updated == code) return null
+        return raw.substring(0, codeSpan.start) + updated + raw.substring(codeSpan.end)
+    }
+
+    private fun fieldSpan(raw: String, column: Int): Span? {
+        if (column < 0) return null
+        var field = 0
+        var start = 0
+        for (index in 0..raw.length) {
+            if (index == raw.length || raw[index] == '\t') {
+                if (field == column) return Span(start, index)
+                field++
+                start = index + 1
+            }
+        }
+        return null
+    }
+
+    private fun tokenSpans(code: String, delimiter: String?): List<Span> {
+        val pattern = when {
+            delimiter == null -> Regex("[^\\s'’]+")
+            delimiter.all(Char::isWhitespace) -> Regex("\\S+")
+            else -> null
+        }
+        if (pattern != null) return pattern.findAll(code).map { Span(it.range.first, it.range.last + 1) }.toList()
+        if (delimiter.isNullOrEmpty()) return emptyList()
+        val spans = mutableListOf<Span>()
+        var start = 0
+        while (start <= code.length) {
+            val found = code.indexOf(delimiter, start)
+            val end = if (found < 0) code.length else found
+            if (end > start) spans.add(Span(start, end))
+            if (found < 0) break
+            start = found + delimiter.length
+        }
+        return spans
+    }
+
+    private fun flypyOffset(word: String, hanIndex: Int): Int? {
+        if (hanIndex < 0) return null
+        var offset = 0
+        var currentHan = 0
+        var index = 0
+        while (index < word.length) {
+            val codePoint = Character.codePointAt(word, index)
+            val width = Character.charCount(codePoint)
+            if (isHan(codePoint)) {
+                if (currentHan == hanIndex) return offset
+                currentHan++
+                offset += 2
+            } else offset += width
+            index += width
+        }
+        return null
+    }
+
+    private fun isHan(codePoint: Int): Boolean =
+        codePoint == 0x3007 || codePoint in 0x3400..0x4DBF || codePoint in 0x4E00..0x9FFF ||
+            codePoint in 0x20000..0x2EBEF || codePoint in 0x30000..0x3134F
+
+    private fun commitAtomically(output: File, temp: File, parent: File) {
+        val atomic = AtomicFile(output)
+        var stream: FileOutputStream? = null
+        try {
+            val writeStream = atomic.startWrite()
+            stream = writeStream
+            val guarded = SpaceCheckingOutputStream(writeStream, parent)
+            FileInputStream(temp).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    guarded.write(buffer, 0, count)
+                }
+                guarded.flush()
+            }
+            writeStream.fd.sync()
+            atomic.finishWrite(writeStream)
+            stream = null
+        } catch (error: Throwable) {
+            stream?.let { failed -> runCatching { atomic.failWrite(failed) } }
+            throw error
+        }
     }
 }
 
@@ -272,12 +414,22 @@ internal object AmbiguousDetailReader {
         val readings = List(readingsJson.length()) { i ->
             val reading = readingsJson.getJSONObject(i)
             val others = reading.optJSONArray("others") ?: JSONArray()
+            val replacementJson = reading.optJSONObject("replacementValues") ?: JSONObject()
+            val replacementValues = linkedMapOf<String, String>()
+            val replacementKeys = replacementJson.keys()
+            while (replacementKeys.hasNext()) {
+                val key = replacementKeys.next()
+                replacementJson.optString(key).takeIf { it.isNotBlank() && it != "null" }?.let { replacementValues[key] = it }
+            }
+            val unavailable = reading.optJSONArray("unavailableOthers") ?: JSONArray()
             AmbiguousReading(
                 character = reading.optString("character"),
                 used = reading.optString("used"),
                 others = List(others.length()) { others.optString(it) },
                 toneUnspecified = reading.optBoolean("toneUnspecified"),
                 index = reading.optInt("index", -1),
+                replacementValues = replacementValues,
+                unavailableOthers = List(unavailable.length()) { unavailable.optString(it) },
             )
         }
         return AmbiguousEntry(

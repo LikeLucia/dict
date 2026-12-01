@@ -94,7 +94,7 @@ fun AmbiguityDetailScreen(
     onBack: () -> Unit,
     onLoadPage: suspend (String, Int, Int, String) -> AmbiguousDetailPage,
     /** 替换模式点读音时调用：把该读音写回输出文件对应行。返回是否成功。 */
-    onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String) -> Boolean,
+    onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String, replacementValue: String?, expectedValue: String?) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     // 长按卡片进入替换模式：此时点读音是替换，而不是复制。
@@ -139,7 +139,10 @@ fun AmbiguityDetailScreen(
     var nextOffset by remember(group.fileId, q, pageIndex) { mutableStateOf<Int?>(null) }
     var loading by remember(group.fileId, q, pageIndex) { mutableStateOf(true) }
     var loadError by remember(group.fileId, q, pageIndex) { mutableStateOf<String?>(null) }
-    LaunchedEffect(group, q, pageIndex) {
+    var refreshVersion by remember(group.fileId, q) { mutableIntStateOf(0) }
+    LaunchedEffect(group, q, pageIndex, refreshVersion) {
+        loading = true
+        loadError = null
         try {
             val offset = offsets[pageIndex]
             val loaded = if (group.summary != null) {
@@ -318,7 +321,11 @@ fun AmbiguityDetailScreen(
                                 last = index == shown.lastIndex,
                                 replaceMode = replaceMode,
                                 onLongPress = { replaceMode = true },
-                                onReplaceReading = onReplaceReading,
+                                onReplaceReading = { line, index, reading, replacementValue, expectedValue ->
+                                    val updated = onReplaceReading(line, index, reading, replacementValue, expectedValue)
+                                    if (updated) refreshVersion++
+                                    updated
+                                },
                                 modifier = Modifier.padding(horizontal = 24.dp),
                             )
                         }
@@ -556,7 +563,7 @@ private fun DetailEntryRow(
     last: Boolean,
     replaceMode: Boolean,
     onLongPress: () -> Unit,
-    onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String) -> Boolean,
+    onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String, replacementValue: String?, expectedValue: String?) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -574,13 +581,13 @@ private fun DetailEntryRow(
         )
     }
     // 替换模式下点读音即替换；普通模式保持复制。
-    fun handleReading(reading: String, syllableIndex: Int) {
+    fun handleReading(reading: String, syllableIndex: Int, replacementValue: String?, expectedValue: String?) {
         if (!replaceMode) {
             copyDetailText(context, reading)
             return
         }
         scope.launch {
-            val ok = onReplaceReading(entry.line, syllableIndex, reading)
+            val ok = onReplaceReading(entry.line, syllableIndex, reading, replacementValue, expectedValue)
             Toast.makeText(
                 context,
                 if (ok) "已替换为 " + reading else "替换失败：该行没有可写入的输出",
@@ -671,9 +678,19 @@ private fun DetailEntryRow(
                 reading.others.forEach { other ->
                     CopyableReading(
                         value = other,
-                        onClick = if (replaceMode) ({ handleReading(other, reading.index) }) else null,
+                        onClick = if (replaceMode) ({
+                            handleReading(other, reading.index, reading.replacementValues[other], reading.replacementValues[reading.used])
+                        }) else null,
                     )
                 }
+            }
+            if (reading.unavailableOthers.isNotEmpty()) {
+                Text(
+                    text = "原编码无法区分：" + reading.unavailableOthers.joinToString("、"),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp),
+                    fontSize = 10.5.sp,
+                    color = colors.onBackgroundVariant,
+                )
             }
         }
     }

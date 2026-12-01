@@ -504,12 +504,14 @@ fun DictApp(viewModel: MainViewModel) {
                                                 isActive = detailVisible,
                                                 onBack = { detailFileId = null },
                                                 onLoadPage = viewModel::readAmbiguousPage,
-                                                onReplaceReading = { line, index, reading ->
+                                                onReplaceReading = { line, index, reading, replacementValue, expectedValue ->
                                                     viewModel.replaceAmbiguousReading(
                                                         fileId = group.fileId,
                                                         line = line,
                                                         syllableIndex = index,
                                                         reading = reading,
+                                                        replacementValue = replacementValue,
+                                                        expectedValue = expectedValue,
                                                     )
                                                 },
                                             )
