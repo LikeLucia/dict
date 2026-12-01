@@ -936,8 +936,8 @@ class MainViewModel(
                             },
                             result = partial,
                             hasResult = true,
-                            processedLines = partial.totalLines,
-                            processedPinyin = partial.pinyinAdded,
+                            processedLines = resultsByFile.values.sumOf { it.totalLines },
+                            processedPinyin = resultsByFile.values.sumOf { it.pinyinAdded },
                         )
                     }
                     committedOutput = true
