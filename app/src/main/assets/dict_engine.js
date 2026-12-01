@@ -476,7 +476,7 @@ function noteSpecialFlypy(st,word,data){
  let hanIndex=0;
  for(let ui=0;ui<units.length;ui++){
   const unit=units[ui];
-  if(!unit.han){display.push(unit.text);continue}
+  if(!unit.han)continue;
   const used=data.selectedReadings[ui]||'',usedCode=data.codesByUnit[ui]||'';
   if(isPolyphonicChar(unit.text)){
    const all=Object.keys(__ziWeights[unit.text]||{}),usedCanonical=canonicalReading(used),others=[],replacementValues={},unavailableOthers=[];

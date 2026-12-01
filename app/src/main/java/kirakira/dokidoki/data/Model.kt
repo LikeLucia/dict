@@ -159,6 +159,8 @@ data class AmbiguousEntry(
     val fileId: String = fileName,
     val pinyin: String = "",
     val readings: List<AmbiguousReading> = emptyList(),
+    /** Original word from the processed output; used to reject stale detail edits. */
+    val word: String = "",
 )
 
 data class AmbiguousFileSummary(

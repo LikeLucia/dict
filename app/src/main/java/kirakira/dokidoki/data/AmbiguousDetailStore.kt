@@ -183,6 +183,7 @@ internal object OutputLinePatcher {
         alignFlypy: Boolean = false,
         replacementValue: String? = null,
         expectedValue: String? = null,
+        expectedWord: String? = null,
     ): Boolean {
         if (line < 1 || pinyinColumn < 1 || wordColumn < 1 || syllableIndex < 0 || reading.isEmpty()) return false
         if (!output.isFile) return false
@@ -202,7 +203,7 @@ internal object OutputLinePatcher {
                         val original = currentLine.toString()
                         val replacement = if (lineNumber == line) {
                             replaceLine(original, pinyinColumn, wordColumn, syllableIndex, reading,
-                                auxSeparator, tokenSeparator, alignFlypy, replacementValue, expectedValue)
+                                auxSeparator, tokenSeparator, alignFlypy, replacementValue, expectedValue, expectedWord)
                         } else null
                         if (replacement != null && replacement != original) {
                             writer.write(replacement)
@@ -243,11 +244,12 @@ internal object OutputLinePatcher {
     private fun replaceLine(
         raw: String, pinyinColumn: Int, wordColumn: Int, syllableIndex: Int, reading: String,
         auxSeparator: String, tokenSeparator: String?, alignFlypy: Boolean,
-        replacementValue: String?, expectedValue: String?,
+        replacementValue: String?, expectedValue: String?, expectedWord: String?,
     ): String? {
         val wordSpan = fieldSpan(raw, wordColumn - 1) ?: return null
         val codeSpan = fieldSpan(raw, pinyinColumn - 1) ?: return null
         val word = raw.substring(wordSpan.start, wordSpan.end).removePrefix("\uFEFF")
+        if (expectedWord != null && word != expectedWord) return null
         val code = raw.substring(codeSpan.start, codeSpan.end)
         val updated = if (alignFlypy) {
             val targetCode = replacementValue?.takeIf { it.matches(Regex("[a-z]{2}")) } ?: return null
@@ -435,6 +437,7 @@ internal object AmbiguousDetailReader {
         return AmbiguousEntry(
             fileName = item.optString("fileName"), line = item.optInt("line"), message = item.optString("message"),
             fileId = item.optString("fileId"), pinyin = item.optString("pinyin"), readings = readings,
+            word = item.optString("word"),
         )
     }
 

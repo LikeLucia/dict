@@ -1368,6 +1368,7 @@ class MainViewModel(
         reading: String,
         replacementValue: String? = null,
         expectedValue: String? = null,
+        expectedWord: String? = null,
     ): Boolean = withContext(Dispatchers.IO) {
         outputPatchMutex.withLock {
             if (_state.value.processing) return@withLock false
@@ -1375,7 +1376,7 @@ class MainViewModel(
             val output = outputs.firstOrNull() ?: return@withLock false
             val current = _state.value
             val format = current.files.firstOrNull { it.id == fileId }?.specialFormat
-            if (format != null && (replacementValue == null || expectedValue == null)) return@withLock false
+            if (format != null && (replacementValue == null || expectedValue == null || expectedWord.isNullOrBlank())) return@withLock false
             val patched = OutputLinePatcher.replaceReading(
                 output = output.file,
                 line = line,
@@ -1388,6 +1389,7 @@ class MainViewModel(
                 alignFlypy = format?.alignFlypy == true,
                 replacementValue = replacementValue,
                 expectedValue = expectedValue,
+                expectedWord = expectedWord,
             )
             if (!patched) return@withLock false
             outputsByFile[fileId] = outputs.mapIndexed { index, item ->
@@ -1420,6 +1422,7 @@ class MainViewModel(
             val page = AmbiguousDetailReader.readPage(summary, offset, limit, query) { activeContext.ensureActive() }
             val overrides = synchronized(ambiguousReadingOverrides) { ambiguousReadingOverrides[fileId]?.toMap().orEmpty() }
             if (overrides.isEmpty()) return@withContext page
+            val format = _state.value.files.firstOrNull { it.id == fileId }?.specialFormat
             page.copy(entries = page.entries.map { entry ->
                 val pinyinParts = entry.pinyin.split(' ').toMutableList()
                 var pinyinChanged = false
@@ -1427,7 +1430,7 @@ class MainViewModel(
                     val selected = overrides["${entry.line}:${reading.index}"] ?: return@map reading
                     if (selected == reading.used) return@map reading
                     if (reading.index in pinyinParts.indices) {
-                        pinyinParts[reading.index] = selected
+                        pinyinParts[reading.index] = if (format?.alignFlypy == true) selected else reading.replacementValues[selected] ?: selected
                         pinyinChanged = true
                     }
                     val alternatives = (reading.others + reading.used)
