@@ -184,6 +184,7 @@ internal object OutputLinePatcher {
         replacementValue: String? = null,
         expectedValue: String? = null,
         expectedWord: String? = null,
+        checkActive: () -> Unit = {},
     ): Boolean {
         if (line < 1 || pinyinColumn < 1 || wordColumn < 1 || syllableIndex < 0 || reading.isEmpty()) return false
         if (!output.isFile) return false
@@ -198,6 +199,7 @@ internal object OutputLinePatcher {
                 ).use { writer ->
                     val currentLine = StringBuilder()
                     var lineNumber = 0
+                    var charsSinceCheck = 0
                     fun emit(delimiter: String) {
                         lineNumber++
                         val original = currentLine.toString()
@@ -213,6 +215,7 @@ internal object OutputLinePatcher {
                         currentLine.setLength(0)
                     }
                     while (true) {
+                        if (++charsSinceCheck >= 4096) { checkActive(); charsSinceCheck = 0 }
                         val value = reader.read()
                         if (value < 0) break
                         when (value.toChar()) {
@@ -234,7 +237,7 @@ internal object OutputLinePatcher {
                 }
             }
             if (!changed) return false
-            commitAtomically(output, temp, parent)
+            commitAtomically(output, temp, parent, checkActive)
             return true
         } finally {
             if (temp.exists()) temp.delete()
@@ -329,7 +332,7 @@ internal object OutputLinePatcher {
         codePoint == 0x3007 || codePoint in 0x3400..0x4DBF || codePoint in 0x4E00..0x9FFF ||
             codePoint in 0x20000..0x2EBEF || codePoint in 0x30000..0x3134F
 
-    private fun commitAtomically(output: File, temp: File, parent: File) {
+    private fun commitAtomically(output: File, temp: File, parent: File, checkActive: () -> Unit) {
         val atomic = AtomicFile(output)
         var stream: FileOutputStream? = null
         try {
@@ -339,6 +342,7 @@ internal object OutputLinePatcher {
             FileInputStream(temp).use { input ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
+                    checkActive()
                     val count = input.read(buffer)
                     if (count < 0) break
                     guarded.write(buffer, 0, count)

@@ -94,7 +94,7 @@ fun AmbiguityDetailScreen(
     onBack: () -> Unit,
     onLoadPage: suspend (String, Int, Int, String) -> AmbiguousDetailPage,
     /** 替换模式点读音时调用：把该读音写回输出文件对应行。返回是否成功。 */
-    onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String, replacementValue: String?, expectedValue: String?, expectedWord: String) -> Boolean,
+    onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String, replacementValue: String?, expectedValue: String?, expectedWord: String?) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     // 长按卡片进入替换模式：此时点读音是替换，而不是复制。
@@ -322,7 +322,7 @@ fun AmbiguityDetailScreen(
                                 replaceMode = replaceMode,
                                 onLongPress = { replaceMode = true },
                                 onReplaceReading = { line, index, reading, replacementValue, expectedValue ->
-                                    val updated = onReplaceReading(line, index, reading, replacementValue, expectedValue, entry.word)
+                                    val updated = onReplaceReading(line, index, reading, replacementValue, expectedValue, entry.word.takeIf { it.isNotBlank() })
                                     if (updated) refreshVersion++
                                     updated
                                 },
@@ -563,7 +563,7 @@ private fun DetailEntryRow(
     last: Boolean,
     replaceMode: Boolean,
     onLongPress: () -> Unit,
-    onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String, replacementValue: String?, expectedValue: String?, expectedWord: String) -> Boolean,
+    onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String, replacementValue: String?, expectedValue: String?, expectedWord: String?) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -581,7 +581,7 @@ private fun DetailEntryRow(
         )
     }
     // 替换模式下点读音即替换；普通模式保持复制。
-    fun handleReading(reading: String, syllableIndex: Int, replacementValue: String?, expectedValue: String?, expectedWord: String) {
+    fun handleReading(reading: String, syllableIndex: Int, replacementValue: String?, expectedValue: String?, expectedWord: String?) {
         if (!replaceMode) {
             copyDetailText(context, reading)
             return
@@ -679,7 +679,7 @@ private fun DetailEntryRow(
                     CopyableReading(
                         value = other,
                         onClick = if (replaceMode) ({
-                            handleReading(other, reading.index, reading.replacementValues[other], reading.replacementValues[reading.used], entry.word)
+                            handleReading(other, reading.index, reading.replacementValues[other], reading.replacementValues[reading.used], entry.word.takeIf { it.isNotBlank() })
                         }) else null,
                     )
                 }

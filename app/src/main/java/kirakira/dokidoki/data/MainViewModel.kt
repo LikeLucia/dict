@@ -1377,6 +1377,7 @@ class MainViewModel(
             val current = _state.value
             val format = current.files.firstOrNull { it.id == fileId }?.specialFormat
             if (format != null && (replacementValue == null || expectedValue == null || expectedWord.isNullOrBlank())) return@withLock false
+            val activeContext = coroutineContext
             val patched = OutputLinePatcher.replaceReading(
                 output = output.file,
                 line = line,
@@ -1390,26 +1391,29 @@ class MainViewModel(
                 replacementValue = replacementValue,
                 expectedValue = expectedValue,
                 expectedWord = expectedWord,
+                checkActive = { activeContext.ensureActive() },
             )
             if (!patched) return@withLock false
-            outputsByFile[fileId] = outputs.mapIndexed { index, item ->
-                if (index == 0) item.copy(sizeBytes = item.file.length()) else item
+            withContext(NonCancellable) {
+                outputsByFile[fileId] = outputs.mapIndexed { index, item ->
+                    if (index == 0) item.copy(sizeBytes = item.file.length()) else item
+                }
+                synchronized(ambiguousReadingOverrides) {
+                    ambiguousReadingOverrides.getOrPut(fileId) { linkedMapOf() }["$line:$syllableIndex"] = reading
+                }
+                _state.update { state ->
+                    state.copy(
+                        files = state.files.map {
+                            if (it.id == fileId) {
+                                it.copy(polyphonicHandled = true, hasOutput = true,
+                                    processedAt = if (it.processedAt > 0L) it.processedAt else System.currentTimeMillis(),
+                                    meta = formatSize(it.sizeBytes) + " · 已处理")
+                            } else it
+                        },
+                    )
+                }
+                persistSession()
             }
-            synchronized(ambiguousReadingOverrides) {
-                ambiguousReadingOverrides.getOrPut(fileId) { linkedMapOf() }["$line:$syllableIndex"] = reading
-            }
-            _state.update { state ->
-                state.copy(
-                    files = state.files.map {
-                        if (it.id == fileId) {
-                            it.copy(polyphonicHandled = true, hasOutput = true,
-                                processedAt = if (it.processedAt > 0L) it.processedAt else System.currentTimeMillis(),
-                                meta = formatSize(it.sizeBytes) + " · 已处理")
-                        } else it
-                    },
-                )
-            }
-            persistSession()
             true
         }
     }
@@ -1426,9 +1430,9 @@ class MainViewModel(
             page.copy(entries = page.entries.map { entry ->
                 val pinyinParts = entry.pinyin.split(' ').toMutableList()
                 var pinyinChanged = false
-                val readings = entry.readings.map { reading ->
-                    val selected = overrides["${entry.line}:${reading.index}"] ?: return@map reading
-                    if (selected == reading.used) return@map reading
+                val readings = entry.readings.map readingLoop@{ reading ->
+                    val selected = overrides["${entry.line}:${reading.index}"] ?: return@readingLoop reading
+                    if (selected == reading.used) return@readingLoop reading
                     if (reading.index in pinyinParts.indices) {
                         pinyinParts[reading.index] = if (format?.alignFlypy == true) selected else reading.replacementValues[selected] ?: selected
                         pinyinChanged = true
