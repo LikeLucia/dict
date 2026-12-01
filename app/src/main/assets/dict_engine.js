@@ -113,55 +113,43 @@ function __flypySyllable(reading){
  if(/^[jqxy]$/.test(initial)&&final==='u')codes.push(first+'v');
  return codes;
 }
-function __flypyCodes(character){
- const cached=__flypyCodeCache.get(character);if(cached!==undefined)return cached;
+function __flypyReadingCandidates(character){
  const readings=Object.keys(__ziWeights[character]||{});
  const all=pinyinPro.polyphonic(character,{type:'array',toneType:'none',v:true});
  if(Array.isArray(all)&&Array.isArray(all[0]))readings.push(...all[0]);
- const codes=[...new Set(readings.flatMap(__flypySyllable))];
+ return readings;
+}
+function __flypyCodes(character){
+ const cached=__flypyCodeCache.get(character);if(cached!==undefined)return cached;
+ const readings=__flypyReadingCandidates(character),codes=[...new Set(readings.flatMap(__flypySyllable))];
  if(__flypyCodeCache.size<4096)__flypyCodeCache.set(character,codes);
  return codes;
 }
-// 返回 match / mismatch / ambiguous / unsupported；后两种不能当作未匹配而回退改写。
-function __alignFlypyCode(word,code){
- const units=segmentWord(word);
- if(!units.length||!units.some(unit=>unit.han)||!code)return 'mismatch';
- if(units.length>256||word.length>16384||code.length>16384)return 'unsupported';
- let positions=new Map([[0,1]]),work=0;
- for(let ui=0;ui<units.length;ui++){
-  const unit=units[ui],candidates=unit.han?__flypyCodes(unit.text):[unit.text],next=new Map();
-  if(!candidates.length)return 'unsupported';
-  for(const [offset,ways] of positions){
-   const ends=new Set();
-   for(const candidate of candidates){
-    if(++work>65536)return 'unsupported';
-    if(!code.startsWith(candidate,offset))continue;
-    ends.add(offset+candidate.length);
-   }
-   for(const end of ends)next.set(end,Math.min(2,(next.get(end)||0)+ways));
-  }
-  if(!next.size)return 'mismatch';positions=next;
- }
- const count=positions.get(code.length)||0;
- return count===1?'match':count>1?'ambiguous':'mismatch';
-}
 
-function generateFlypyCode(word){
+function generateFlypyCodeData(word){
  const units=segmentWord(word);
  if(!units.length||!units.some(unit=>unit.han))return null;
  if(units.length>256||word.length>16384)return null;
- let output='';
- for(const unit of units){
+ let output='';const selectedReadings=new Array(units.length).fill(''),codesByUnit=new Array(units.length).fill('');
+ for(let i=0;i<units.length;i++){
+  const unit=units[i];
   if(unit.han){
    const candidates=__flypyCodes(unit.text);
    if(!candidates.length)return null;
-   output+=candidates[0];
+   const code=candidates[0];output+=code;codesByUnit[i]=code;
+   const readings=__flypyReadingCandidates(unit.text);
+   selectedReadings[i]=readings.find(reading=>__flypySyllable(reading).includes(code))||'';
   }else{
    output+=unit.text;
   }
  }
- return output||null;
+ return output?{code:output,units:units,selectedReadings:selectedReadings,codesByUnit:codesByUnit}:null;
 }
+function generateFlypyCode(word){
+ const data=generateFlypyCodeData(word);
+ return data?data.code:null;
+}
+
 function state(opt){return{opt:{...opt},phase:'start',header:[],no:0,coded:0,counts:{},samples:[],missing:new Set(),polyphonic:0,polyphonicSamples:[],polyphonicDetails:[],auxStripped:0,sortOriginal:false}}
 function note(st,why,raw){st.counts[why]=(st.counts[why]||0)+1;if(st.samples.length<60)st.samples.push('第 '+st.no+' 行 '+why+'：'+raw.slice(0,180));return raw}
 function headerColumns(st){const h=st.header;let found=false,a=null;
@@ -421,6 +409,70 @@ function __detectSpecialFormatColumns(example,tokenSeparator,auxiliarySeparator,
  return empty.length===1?JSON.stringify([words[0].w+1,empty[0]+1]):none;
 }
 
+function __formatSpecialReading(reading,toneType){
+ const value=toneType==='none'
+  ?pinyinPro.convert(reading,{format:'toneNone'}).toLowerCase().replace(/ü/g,'v')
+  :pinyinPro.convert(reading,{format:'numToSymbol'}).toLowerCase();
+ return value;
+}
+function noteSpecialPolyphonic(st,word,code,fmt){
+ const units=segmentWord(word);
+ if(units.length<2||!units.some(unit=>unit.han&&isPolyphonicChar(unit.text)))return;
+ const tokenSeparator=String(fmt.pinyinSeparator||''),auxiliarySeparator=String(fmt.auxiliarySeparator||'');
+ const mixed=analyzeMixedCode(word,code,{...st.opt,aux:auxiliarySeparator},tokenSeparator);
+ if(!mixed)return;
+ const hits=units.filter(unit=>unit.han&&isPolyphonicChar(unit.text)).map(unit=>unit.text);
+ const unique=[...new Set(hits)],readings=[];
+ for(let ui=0;ui<mixed.units.length;ui++){
+  const unit=mixed.units[ui];if(!unit.han||!isPolyphonicChar(unit.text))continue;
+  const ti=mixed.tokenToUnit.indexOf(ui);if(ti<0||!mixed.tokens[ti])continue;
+  const used=mixed.tokens[ti].base,all=Object.keys(__ziWeights[unit.text]||{}),symbol=canonicalReading(used);
+  let excluded=symbol;
+  if(used){const best=bestZiReading(unit.text);if(pinyinPro.convert(best,{format:'toneNone'}).replace(/ü/g,'v')===used.toLowerCase().replace(/ü/g,'v'))excluded=canonicalReading(best)}
+  const others=[],replacementValues={},unavailableOthers=[];
+  if(used)replacementValues[used]=used;
+  for(const candidate of all){
+   if(canonicalReading(candidate)===excluded)continue;
+   const written=__formatSpecialReading(candidate,st.opt.toneType);
+   if(!written||written===used){unavailableOthers.push(candidate);continue}
+   others.push(candidate);replacementValues[candidate]=written;
+  }
+  readings.push({character:unit.text,index:ti,used:used,others:others,toneUnspecified:false,replacementValues:replacementValues,unavailableOthers:unavailableOthers});
+ }
+ if(!readings.length)return;
+ st.polyphonic=(st.polyphonic||0)+1;
+ st.polyphonicSamples.push('第 '+st.no+' 行 多音字：'+word+'（'+unique.join('、')+'）');
+ st.polyphonicDetails.push({line:st.no,word:word,characters:unique,pinyin:mixed.tokens.map(token=>token.base).join(' '),readings:readings});
+}
+function noteSpecialFlypy(st,word,data){
+ if(!data)return;
+ const units=data.units;
+ if(units.length<2||!units.some(unit=>unit.han&&isPolyphonicChar(unit.text)))return;
+ const hits=units.filter(unit=>unit.han&&isPolyphonicChar(unit.text)).map(unit=>unit.text);
+ const unique=[...new Set(hits)],readings=[],display=[];
+ let hanIndex=0;
+ for(let ui=0;ui<units.length;ui++){
+  const unit=units[ui];
+  if(!unit.han){display.push(unit.text);continue}
+  const used=data.selectedReadings[ui]||'',usedCode=data.codesByUnit[ui]||'';
+  if(isPolyphonicChar(unit.text)){
+   const all=Object.keys(__ziWeights[unit.text]||{}),usedCanonical=canonicalReading(used),others=[],replacementValues={},unavailableOthers=[];
+   if(used&&usedCode)replacementValues[used]=usedCode;
+   for(const candidate of all){
+    if(canonicalReading(candidate)===usedCanonical)continue;
+    const code=__flypySyllable(candidate)[0];
+    if(!code||code===usedCode){unavailableOthers.push(candidate);continue}
+    others.push(candidate);replacementValues[candidate]=code;
+   }
+   readings.push({character:unit.text,index:hanIndex,used:used,others:others,toneUnspecified:false,replacementValues:replacementValues,unavailableOthers:unavailableOthers});
+  }
+  display.push(used?canonicalReading(used):unit.text);hanIndex++;
+ }
+ if(!readings.length)return;
+ st.polyphonic=(st.polyphonic||0)+1;
+ st.polyphonicSamples.push('第 '+st.no+' 行 多音字：'+word+'（'+unique.join('、')+'）');
+ st.polyphonicDetails.push({line:st.no,word:word,characters:unique,pinyin:display.join(' '),readings:readings});
+}
 function specialConvertLine(raw,st){
  st.no++;
  const fmt=st.opt.specialFormat,t=raw.replace(/^\uFEFF/,'').trim();
@@ -451,12 +503,12 @@ function specialConvertLine(raw,st){
  if(alignFlypy&&current.trim())return note(st,preserveReason,raw);
  const opt={...st.opt,aux:auxiliarySeparator};
  if(!current.trim()){
-  const generated=alignFlypy
-   ?generateFlypyCode(word)
-   :generateMixedCode(word,st,false,tokenSeparator);
+  const flypyData=alignFlypy?generateFlypyCodeData(word):null;
+  const generated=alignFlypy?(flypyData?flypyData.code:null):generateMixedCode(word,st,false,tokenSeparator);
   if(!generated)return note(st,'未识别读音',raw);
   while(fields.length<=p)fields.push('');
   fields[p]=generated;st.coded++;st.pyAdded=(st.pyAdded||0)+1;
+  if(alignFlypy)noteSpecialFlypy(st,word,flypyData);else noteSpecialPolyphonic(st,word,generated,fmt);
   return finishSpecialFields(fields,fmt)
  }
  const mixed=analyzeMixedCode(word,current,opt,tokenSeparator);
@@ -480,6 +532,7 @@ function specialConvertLine(raw,st){
   return note(st,'拼音无需变更',raw);
  }
  fields[p]=output;st.coded++;st.pyReplaced=(st.pyReplaced||0)+1;st.pyAdded=(st.pyAdded||0)+1;
+ noteSpecialPolyphonic(st,word,output,fmt);
  return finishSpecialFields(fields,fmt)
 }
 function replaceMixedPinyinInRow(raw,st,row,w,p,addAux,replaceAux){
