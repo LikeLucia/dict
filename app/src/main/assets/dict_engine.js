@@ -146,6 +146,22 @@ function __alignFlypyCode(word,code){
  return count===1?'match':count>1?'ambiguous':'mismatch';
 }
 
+function generateFlypyCode(word){
+ const units=segmentWord(word);
+ if(!units.length||!units.some(unit=>unit.han))return null;
+ if(units.length>256||word.length>16384)return null;
+ let output='';
+ for(const unit of units){
+  if(unit.han){
+   const candidates=__flypyCodes(unit.text);
+   if(!candidates.length)return null;
+   output+=candidates[0];
+  }else{
+   output+=unit.text;
+  }
+ }
+ return output||null;
+}
 function state(opt){return{opt:{...opt},phase:'start',header:[],no:0,coded:0,counts:{},samples:[],missing:new Set(),polyphonic:0,polyphonicSamples:[],polyphonicDetails:[],auxStripped:0,sortOriginal:false}}
 function note(st,why,raw){st.counts[why]=(st.counts[why]||0)+1;if(st.samples.length<60)st.samples.push('第 '+st.no+' 行 '+why+'：'+raw.slice(0,180));return raw}
 function headerColumns(st){const h=st.header;let found=false,a=null;
@@ -437,7 +453,9 @@ function specialConvertLine(raw,st){
  if(alignFlypy&&current.trim())return note(st,preserveReason,raw);
  const opt={...st.opt,aux:auxiliarySeparator};
  if(!current.trim()){
-  const generated=generateMixedCode(word,st,false,tokenSeparator);
+  const generated=alignFlypy
+   ?generateFlypyCode(word)
+   :generateMixedCode(word,st,false,tokenSeparator);
   if(!generated)return note(st,'未识别读音',raw);
   while(fields.length<=p)fields.push('');
   fields[p]=generated;st.coded++;st.pyAdded=(st.pyAdded||0)+1;
