@@ -49,11 +49,11 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.glass.Add
-import top.yukonga.miuix.kmp.icon.glass.StarOutline
-import top.yukonga.miuix.kmp.icon.glass.File
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Starred
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -192,7 +192,7 @@ private fun ImportCard(onImport: () -> Unit) {
                     .background(p.tint),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(MiuixIcons.Glass.Add, contentDescription = null, modifier = Modifier.size(17.dp), tint = p.onTint)
+                Icon(MiuixIcons.Symbol.Add.toImageVector(), contentDescription = null, modifier = Modifier.size(17.dp), tint = p.onTint)
             }
             Spacer(Modifier.width(14.dp))
             Column {
@@ -238,7 +238,7 @@ private fun HomeStatusCard(state: DictUiState) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        if (active) MiuixIcons.Glass.File else MiuixIcons.Glass.Add,
+                        if (active) MiuixIcons.Symbol.File.toImageVector() else MiuixIcons.Symbol.Add.toImageVector(),
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                         tint = p.onTint,
@@ -322,7 +322,7 @@ private fun AuxQuickRow(value: String) {
                     .background(p.tint),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(MiuixIcons.Glass.StarOutline, contentDescription = null, modifier = Modifier.size(18.dp), tint = p.onTint)
+                Icon(MiuixIcons.Symbol.Starred.toImageVector(), contentDescription = null, modifier = Modifier.size(18.dp), tint = p.onTint)
             }
             Spacer(Modifier.width(11.dp))
             Text("辅助码", fontSize = 14.5.sp, color = p.text)
@@ -468,7 +468,7 @@ private fun RecentRow(
                     .background(p.tint),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(MiuixIcons.Glass.File, contentDescription = null, modifier = Modifier.size(18.dp), tint = p.onTint)
+                Icon(MiuixIcons.Symbol.File.toImageVector(), contentDescription = null, modifier = Modifier.size(18.dp), tint = p.onTint)
             }
             Spacer(Modifier.width(12.dp))
             Column {
@@ -489,7 +489,7 @@ private fun RecentRow(
                 Spacer(Modifier.width(8.dp))
             }
             Icon(
-                MiuixIcons.Basic.ArrowRight,
+                MiuixIcons.Symbol.ChevronForward.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.size(width = 9.dp, height = 15.dp),
                 tint = p.text3,

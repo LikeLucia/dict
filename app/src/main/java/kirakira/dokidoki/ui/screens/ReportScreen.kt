@@ -56,13 +56,14 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
-import top.yukonga.miuix.kmp.icon.basic.Search
-import top.yukonga.miuix.kmp.icon.glass.ConvertFile
-import top.yukonga.miuix.kmp.icon.glass.DigitalStatistics
-import top.yukonga.miuix.kmp.icon.glass.File
-import top.yukonga.miuix.kmp.icon.glass.Report
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ConvertFile
+import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Report
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -100,10 +101,10 @@ fun ReportScreen(
 private fun StatsGrid(result: ProcessResult) {
     val colors = MiuixTheme.colorScheme
     val stats = listOf(
-        Triple(formatNumber(result.totalLines), "处理行数", MiuixIcons.Glass.DigitalStatistics),
-        Triple(formatNumber(result.pinyinAdded), "补拼音", MiuixIcons.Glass.File),
-        Triple(formatNumber(result.auxReplaced), "替换辅助码", MiuixIcons.Glass.ConvertFile),
-        Triple(result.ambiguousCount.toString(), "多音字行数", MiuixIcons.Glass.Report),
+        Triple(formatNumber(result.totalLines), "处理行数", MiuixIcons.Symbol.DigitalStatistics.toImageVector()),
+        Triple(formatNumber(result.pinyinAdded), "补拼音", MiuixIcons.Symbol.File.toImageVector()),
+        Triple(formatNumber(result.auxReplaced), "替换辅助码", MiuixIcons.Symbol.ConvertFile.toImageVector()),
+        Triple(result.ambiguousCount.toString(), "多音字行数", MiuixIcons.Symbol.Report.toImageVector()),
     )
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
@@ -220,7 +221,7 @@ private fun PolyphonicCard(
                         if (groups.isNotEmpty()) {
                             // 放大镜在左，排序按钮在右。
                             Icon(
-                                MiuixIcons.Basic.Search,
+                                MiuixIcons.Symbol.Search.toImageVector(),
                                 contentDescription = "搜索文件",
                                 tint = colors.onBackgroundVariant,
                                 modifier = Modifier.clip(CircleShape)
@@ -246,7 +247,7 @@ private fun PolyphonicCard(
                                 )
                                 Spacer(Modifier.width(3.dp))
                                 Icon(
-                                    MiuixIcons.Basic.ArrowUpDown,
+                                    MiuixIcons.Symbol.Sort1.toImageVector(),
                                     contentDescription = "排序",
                                     modifier = Modifier.size(12.dp),
                                     tint = colors.primary,
@@ -277,7 +278,7 @@ private fun PolyphonicCard(
                         textStyle = MiuixTheme.textStyles.main.copy(fontSize = 14.sp),
                         leadingIcon = {
                             Icon(
-                                MiuixIcons.Basic.Search,
+                                MiuixIcons.Symbol.Search.toImageVector(),
                                 contentDescription = null,
                                 modifier = Modifier.padding(start = 16.dp, end = 10.dp).size(17.dp),
                                 tint = colors.onBackgroundVariant,
@@ -316,11 +317,11 @@ private fun PolyphonicCard(
                 onClick = { onOpenFile(group) },
                 onClickLabel = "查看多音字",
                 startAction = {
-                    Icon(MiuixIcons.Glass.File, null, Modifier.size(18.dp), tint = colors.onTertiaryContainer)
+                    Icon(MiuixIcons.Symbol.File.toImageVector(), null, Modifier.size(18.dp), tint = colors.onTertiaryContainer)
                 },
                 endActions = {
                     Text("${group.entryCount} 行", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.primary)
-                    Icon(MiuixIcons.Basic.ArrowRight, null, Modifier.padding(start = 8.dp).size(13.dp), tint = colors.onSurfaceContainerHigh)
+                    Icon(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.padding(start = 8.dp).size(13.dp), tint = colors.onSurfaceContainerHigh)
                 },
             )
         }

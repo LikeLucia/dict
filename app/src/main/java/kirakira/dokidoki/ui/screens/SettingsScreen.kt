@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import kirakira.dokidoki.data.AuxType
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.InputEncoding
+import kirakira.dokidoki.data.MultiFileExportMode
 import kirakira.dokidoki.data.ProcessMode
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.data.ToneMode
@@ -50,6 +51,9 @@ import kirakira.dokidoki.ui.components.captureDropdownAnchor
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.theme.DictTheme
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.Switch
@@ -57,9 +61,10 @@ import top.yukonga.miuix.kmp.basic.SwitchDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
 
 enum class SettingsMenu { THEME, AUX_TYPE, TONE, INPUT_ENCODING, EXPORT_CONFLICT }
 
@@ -74,6 +79,7 @@ fun SettingsScreen(
     onReplacePinyin: (Boolean) -> Unit,
     onSetColumns: (Int, Int) -> Unit,
     onSetWeight: (Int) -> Unit,
+    onSetMultiFileExportMode: (MultiFileExportMode) -> Unit,
     onPickExportDirectory: () -> Unit,
     onAbout: () -> Unit,
     onOpenThemeSettings: () -> Unit,
@@ -216,13 +222,15 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(16.dp))
-        DictCard(
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .height(104.dp),
+                .padding(horizontal = 24.dp),
+            cornerRadius = 20.dp,
+            insideMargin = PaddingValues(0.dp),
+            colors = CardDefaults.defaultColors(color = p.card),
         ) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxWidth()) {
                 SettingsRow(
                     title = "导出路径",
                     value = state.exportDirectoryName,
@@ -236,10 +244,16 @@ fun SettingsScreen(
                     valueColor = p.accent,
                     holdDownState = openedMenu == SettingsMenu.EXPORT_CONFLICT,
                     modifier = Modifier.captureDropdownAnchor(exportConflictAnchor),
-                    last = true,
                     onClick = {
                         onOpenMenu(SettingsMenu.EXPORT_CONFLICT, exportConflictAnchor.bounds())
                     },
+                )
+                OverlayDropdownPreference(
+                    title = "文件多选导出",
+                    items = MultiFileExportMode.entries.map { it.label },
+                    selectedIndex = state.multiFileExportMode.ordinal,
+                    insideMargin = PaddingValues(start = 10.dp, top = 14.dp, end = 16.dp, bottom = 14.dp),
+                    onSelectedIndexChange = { onSetMultiFileExportMode(MultiFileExportMode.entries[it]) },
                 )
             }
         }
@@ -343,7 +357,7 @@ internal fun SettingsRow(
                 if (onClick != null) {
                     Spacer(Modifier.width(8.dp))
                     Icon(
-                        if (upDownArrow) MiuixIcons.Basic.ArrowUpDown else MiuixIcons.Basic.ArrowRight,
+                        if (upDownArrow) MiuixIcons.Symbol.Sort1.toImageVector() else MiuixIcons.Symbol.ChevronForward.toImageVector(),
                         contentDescription = null,
                         modifier = if (upDownArrow) Modifier.size(13.dp) else Modifier.size(width = 9.dp, height = 13.dp),
                         tint = p.text3,

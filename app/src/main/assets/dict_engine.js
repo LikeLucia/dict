@@ -388,8 +388,9 @@ function generateMixedCode(word,st,addAux,tokenSeparator=" "){
 function finishSpecialFields(fields,fmt){
  const weight=String(fmt.weight||'').trim();
  if(weight&&/^[1-9]\d*$/.test(weight)){
-  while(fields.length<3)fields.push('');
-  if(fields[2]===''||/^\d+(?:\.\d+)?$/.test(fields[2]))fields[2]=weight;
+  let at=2;while(at===Number(fmt.wordColumn)-1||at===Number(fmt.codeColumn)-1)at++;
+  while(fields.length<=at)fields.push('');
+  if(fields[at]===''||/^\d+(?:\.\d+)?$/.test(fields[at]))fields[at]=weight;
   else fields.push(weight);
  }
  return fields.join(String.fromCharCode(9));
@@ -505,60 +506,80 @@ function specialConvertLine(raw,st){
  if(st.specialPhase==='header'){if(/^\.\.\.(?:\s+#.*)?$/.test(t))st.specialPhase='body';return raw}
  if(!st.specialPhase){if(!t||t.startsWith('#'))return raw;if(t==='---'||/^%YAML\b/.test(t)){st.specialPhase='header';return raw}st.specialPhase='body'}
  if(!t||t.startsWith('#'))return raw;
- const alignFlypy=fmt.alignFlypy===true;
- const fieldSeparator=String.fromCharCode(9);
- // 对齐模式只接受连续小鹤两码；其他模式继续使用配置的分隔符。
+ const alignFlypy=fmt.alignFlypy===true,fieldSeparator=String.fromCharCode(9);
+ // 小鹤对齐及未配置辅助码分隔符的格式保持原有仅拼音处理。
  const tokenSeparator=alignFlypy?'':String(fmt.pinyinSeparator||'');
  const auxiliarySeparator=alignFlypy?'':String(fmt.auxiliarySeparator||'');
- const w=Number(fmt.wordColumn)-1,p=Number(fmt.codeColumn)-1;
+ const w=st.opt.w,p=st.opt.p;
  if(!fieldSeparator||(!alignFlypy&&!tokenSeparator))throw Error('特殊词库列分隔符和音节分隔符不能为空');
  if(!Number.isInteger(w)||!Number.isInteger(p)||w<0||p<0||w>=128||p>=128||w===p)throw Error('特殊词库词语列和编码列须为不同的 1–128 正整数');
  const fields=raw.split(fieldSeparator),word=(fields[w]||'').replace(/^\uFEFF/,'');
  if(!word)return note(st,'缺少词语列',raw);
  if(!Array.from(word).some(isHan))return note(st,'无汉字可刷拼音',raw);
- const current=fields[p]||'';
+ const current=fields[p]||'',mode=auxiliarySeparator?st.opt.mode:'autoOnly';
+ const addAux=mode==='autoAux'||mode==='existing';
+ const replacePinyin=mode!=='existing'&&mode!=='strip'&&st.opt.replacePinyin;
  const alignment=current.trim()&&st.opt.replacePinyin&&alignFlypy?__alignFlypyCode(word,current):'mismatch';
  const preserveReason=alignment==='ambiguous'?'逐段对齐有歧义，保留原编码':alignment==='unsupported'?'逐段对齐缺读音或超限，保留原编码':alignment==='mismatch'&&alignFlypy?'小鹤对齐不匹配，保留原编码':'已有拼音保留';
- if(current.trim()&&(!st.opt.replacePinyin||alignment!=='mismatch')){
+ if(current.trim()&&(alignFlypy||mode==='autoOnly')&&(!replacePinyin||alignment!=='mismatch')){
   const before=fields.join(fieldSeparator),after=finishSpecialFields(fields,fmt);
   if(after!==before){st.weights=(st.weights||0)+1;if(alignment==='ambiguous'||alignment==='unsupported')note(st,preserveReason,raw);return after}
   return note(st,preserveReason,raw);
  }
- // 对齐模式不回退到配置分隔符解析；未知或不匹配编码原样保留。
+ // 对齐模式不回退到全拼解析，已有的未知或不匹配编码原样保留。
  if(alignFlypy&&current.trim())return note(st,preserveReason,raw);
  const opt={...st.opt,aux:auxiliarySeparator};
  if(!current.trim()){
+  if(mode==='existing'||mode==='strip')return note(st,'无 code',finishSpecialFields(fields,fmt));
   const flypyData=alignFlypy?generateFlypyCodeData(word):null;
-  const generated=alignFlypy?(flypyData?flypyData.code:null):generateMixedCode(word,st,false,tokenSeparator);
-  if(!generated)return note(st,'未识别读音',raw);
+  const generated=alignFlypy?(flypyData?flypyData.code:null):generateMixedCode(word,{...st,opt:opt},addAux,tokenSeparator);
+  if(!generated)return note(st,addAux&&st.missing.size?'缺辅助码':'未识别读音',raw);
   while(fields.length<=p)fields.push('');
-  fields[p]=generated;st.coded++;st.pyAdded=(st.pyAdded||0)+1;
+  fields[p]=generated;st.coded++;st.pyAdded=(st.pyAdded||0)+1;if(addAux)st.auxAdded=(st.auxAdded||0)+1;
   if(alignFlypy)noteSpecialFlypy(st,word,flypyData);else noteSpecialPolyphonic(st,word,generated,fmt);
-  return finishSpecialFields(fields,fmt)
+  return finishSpecialFields(fields,fmt);
+ }
+ // 删辅不生成拼音、不读取码表，也不要求原音节可识别。
+ if(mode==='strip'){
+  const strip=token=>token.split(auxiliarySeparator)[0];
+  const output=/^\s+$/.test(tokenSeparator)?current.replace(/\S+/g,strip):current.split(tokenSeparator).map(strip).join(tokenSeparator);
+  if(output!==current){fields[p]=output;st.auxStripped=(st.auxStripped||0)+1}
+  return finishSpecialFields(fields,fmt);
  }
  const mixed=analyzeMixedCode(word,current,opt,tokenSeparator);
  if(!mixed)return note(st,'字音数量不匹配',raw);
+ if(addAux){
+  const missing=mixed.units.filter(unit=>unit.han&&(!opt.table.has(unit.text)||!validAux(opt.table.get(unit.text))));
+  if(missing.length){missing.forEach(unit=>st.missing.add(unit.text));return note(st,'缺辅助码',raw)}
+  // 与全局一致：不替拼音且不替已有辅时，任一字已有辅就整行保留。
+  if(!replacePinyin&&!st.opt.replace&&mixed.tokens.some((token,ti)=>mixed.tokenToUnit[ti]>=0&&token.text.includes(auxiliarySeparator))){
+   return note(st,'已有辅助码',finishSpecialFields(fields,fmt));
+  }
+ }
  const readings=[];
- for(let ui=0;ui<mixed.units.length;ui++){
+ for(let ui=0;replacePinyin&&ui<mixed.units.length;ui++){
   const unit=mixed.units[ui];if(!unit.han)continue;
   const one=generateSyllables(unit.text,st);if(!one||!one[0])return note(st,'未识别读音',raw);
   readings[ui]=one[0];
  }
- let output=current;
+ let output=current,pinyinChanged=false,auxChanged=false;
  for(let ti=mixed.tokens.length-1;ti>=0;ti--){
   const ui=mixed.tokenToUnit[ti];if(ui<0)continue;
   const token=mixed.tokens[ti],base=auxiliarySeparator?token.text.split(auxiliarySeparator)[0]:token.text;
-  const suffix=token.text.slice(base.length);
-  output=output.slice(0,token.start)+readings[ui]+suffix+output.slice(token.end);
+  const suffix=token.text.slice(base.length),reading=replacePinyin?readings[ui]:base;
+  const tail=addAux&&(!suffix||st.opt.replace)?auxiliarySeparator+opt.table.get(mixed.units[ui].text):suffix;
+  if(reading!==base)pinyinChanged=true;if(tail!==suffix)auxChanged=true;
+  output=output.slice(0,token.start)+reading+tail+output.slice(token.end);
  }
  if(output===current){
   const before=fields.join(fieldSeparator),after=finishSpecialFields(fields,fmt);
   if(after!==before){st.weights=(st.weights||0)+1;return after}
   return note(st,'拼音无需变更',raw);
  }
- fields[p]=output;st.coded++;st.pyReplaced=(st.pyReplaced||0)+1;st.pyAdded=(st.pyAdded||0)+1;
- noteSpecialPolyphonic(st,word,output,fmt);
- return finishSpecialFields(fields,fmt)
+ fields[p]=output;st.coded++;
+ if(auxChanged)st.auxAdded=(st.auxAdded||0)+1;
+ if(pinyinChanged){st.pyReplaced=(st.pyReplaced||0)+1;st.pyAdded=(st.pyAdded||0)+1;noteSpecialPolyphonic(st,word,output,fmt)}
+ return finishSpecialFields(fields,fmt);
 }
 function replaceMixedPinyinInRow(raw,st,row,w,p,addAux,replaceAux){
  const o=st.opt,spans=row.spans,word=(row.fields[w]||'').replace(/^\uFEFF/,'');

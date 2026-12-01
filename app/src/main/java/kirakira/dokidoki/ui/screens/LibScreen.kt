@@ -80,12 +80,13 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.basic.Close
-import top.yukonga.miuix.kmp.icon.basic.Search
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.glass.File
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
@@ -350,7 +351,7 @@ fun LibScreen(
         anchor = selectionMenuAnchor,
         anchorContent = {
             Icon(
-                MiuixIcons.More,
+                MiuixIcons.Symbol.More.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.size(28.dp),
                 tint = p.text2,
@@ -400,7 +401,7 @@ private fun SortHeader(
             Text("排序：$label", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = p.accent)
             Spacer(Modifier.width(3.dp))
             Icon(
-                MiuixIcons.Basic.ArrowUpDown,
+                MiuixIcons.Symbol.Sort1.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.size(13.dp),
                 tint = p.accent,
@@ -437,7 +438,7 @@ private fun SearchBar(
         textStyle = MiuixTheme.textStyles.main.copy(fontSize = 14.sp),
         leadingIcon = {
             Icon(
-                MiuixIcons.Basic.Search,
+                MiuixIcons.Symbol.Search.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.padding(start = 16.dp, end = 10.dp).size(17.dp),
                 tint = colors.onBackgroundVariant,
@@ -489,7 +490,7 @@ private fun SelectionCancelButton(onClick: () -> Unit) {
         size = 44.dp,
     ) {
         Icon(
-            MiuixIcons.Basic.Close,
+            MiuixIcons.Symbol.Close1.toImageVector(),
             contentDescription = "取消选择",
             modifier = Modifier.size(28.dp),
             tint = p.text2,
@@ -510,7 +511,7 @@ private fun SelectionMenuButton(
         size = 44.dp,
     ) {
         Icon(
-            MiuixIcons.More,
+            MiuixIcons.Symbol.More.toImageVector(),
             contentDescription = "选择菜单",
             modifier = Modifier.size(28.dp).glassPopupAnchorContent(anchor),
             tint = p.text2,
@@ -594,7 +595,7 @@ private fun LibRow(
                 ) {
                     if (selected) {
                         Icon(
-                            MiuixIcons.Basic.Check,
+                            MiuixIcons.Symbol.Ok.toImageVector(),
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
                             tint = p.onAccent,
@@ -610,7 +611,7 @@ private fun LibRow(
                         .background(p.tint),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(MiuixIcons.Glass.File, contentDescription = null, modifier = Modifier.size(18.dp), tint = p.onTint)
+                    Icon(MiuixIcons.Symbol.File.toImageVector(), contentDescription = null, modifier = Modifier.size(18.dp), tint = p.onTint)
                 }
                 Spacer(Modifier.width(12.dp))
             }

@@ -116,6 +116,7 @@ class MainViewModel(
                         exportDirectoryUri = saved.exportDirectoryUri,
                         exportDirectoryName = saved.exportDirectoryName,
                         exportConflictMode = saved.exportConflictMode,
+                        multiFileExportMode = saved.multiFileExportMode,
                         blurBars = saved.blurBars,
                         specialProfiles = saved.specialProfiles,
                     )
@@ -569,6 +570,11 @@ class MainViewModel(
         viewModelScope.launch { themeStore.setExportConflictMode(mode) }
     }
 
+    fun setMultiFileExportMode(mode: MultiFileExportMode) {
+        _state.update { it.copy(multiFileExportMode = mode) }
+        viewModelScope.launch { themeStore.setMultiFileExportMode(mode) }
+    }
+
     fun setExportDirectory(uri: Uri) {
         viewModelScope.launch {
             runCatching {
@@ -614,8 +620,11 @@ class MainViewModel(
 
     fun importFiles(resolver: ContentResolver, uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val formatSnapshot = _state.value.specialProfiles.toList()
-        val encodingSnapshot = _state.value.inputEncoding
+        val importSettings = _state.value
+        val formatSnapshot = importSettings.specialProfiles.map {
+            it.copy(wordColumn = importSettings.wordColumn, codeColumn = importSettings.pinyinColumn)
+        }
+        val encodingSnapshot = importSettings.inputEncoding
         viewModelScope.launch {
             sessionRestoreJob.join()
             val importedArtifacts = mutableListOf<ImportedFile>()
@@ -887,9 +896,13 @@ class MainViewModel(
                 val snapshot = _state.value
                 val file = snapshot.files.firstOrNull { it.id == item.fileId } ?: continue
                 val input = inputFiles[item.fileId] ?: continue
-                // 普通词库保持本轮统一的 legacy options；特殊词库仅覆盖自身模式和格式快照。
+                // 本轮统一取全局列；仅配置了辅助码分隔符的非小鹤格式跟随全局处理方式。
                 val itemOptions = item.specialFormat?.let { format ->
-                    options.copy(mode = ProcessMode.PINYIN_ONLY, specialFormat = format)
+                    val effectiveFormat = format.copy(wordColumn = options.wordColumn, codeColumn = options.pinyinColumn)
+                    options.copy(
+                        mode = if (!format.alignFlypy && format.auxiliarySeparator.isNotEmpty()) options.mode else ProcessMode.PINYIN_ONLY,
+                        specialFormat = effectiveFormat,
+                    )
                 } ?: options
                 activeFileId = item.fileId
                 // 进度与预计用时都只针对当前文件：每个文件单独从 0 开始。
@@ -972,6 +985,7 @@ class MainViewModel(
                         current.copy(
                             files = current.files.map {
                                 if (it.id == item.fileId) it.copy(status = status, hasOutput = true,
+                                    specialFormat = itemOptions.specialFormat,
                                     processedAt = System.currentTimeMillis(),
                                     meta = formatSize(it.sizeBytes) + " · 已处理") else it
                             },

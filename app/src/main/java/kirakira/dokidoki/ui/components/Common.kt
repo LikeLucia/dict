@@ -58,15 +58,15 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.basic.Search
+import top.yukonga.miuix.kmp.icon.symbol.Book
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
+import top.yukonga.miuix.kmp.icon.symbol.HomeButton
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import kirakira.dokidoki.ui.theme.DictTheme
-import top.yukonga.miuix.kmp.icon.glass.BookOutline
-import top.yukonga.miuix.kmp.icon.glass.ChevronBackward
-import top.yukonga.miuix.kmp.icon.glass.DigitalStatistics
-import top.yukonga.miuix.kmp.icon.glass.HomeOutline
-import top.yukonga.miuix.kmp.icon.glass.Report
-import top.yukonga.miuix.kmp.icon.glass.SettingsOutline
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 import top.yukonga.miuix.kmp.basic.Scaffold
 import kotlinx.coroutines.launch
@@ -292,7 +292,7 @@ fun DictTopBar(
             if (onBack != null) {
                 GlassIconButton(onClick = onBack, size = actionSize) {
                     Icon(
-                        MiuixIcons.Glass.ChevronBackward,
+                        MiuixIcons.Symbol.ChevronBackward.toImageVector(),
                         contentDescription = "返回",
                         modifier = Modifier.size(actionIconSize),
                         tint = p.text,
@@ -332,7 +332,7 @@ fun DictTopBar(
                         size = actionSize,
                     ) {
                         Icon(
-                            MiuixIcons.Basic.Search,
+                            MiuixIcons.Symbol.Search.toImageVector(),
                             contentDescription = if (searchActive) "关闭搜索" else "搜索",
                             modifier = Modifier.size(actionIconSize),
                             tint = if (searchActive) p.onTint else p.text2,
@@ -505,10 +505,10 @@ fun StatusBadge(text: String, highlighted: Boolean, modifier: Modifier = Modifie
 fun DictBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val items = remember {
         listOf(
-            GlassNavigationItem(MiuixIcons.Glass.HomeOutline, "首页"),
-            GlassNavigationItem(MiuixIcons.Glass.BookOutline, "词库"),
-            GlassNavigationItem(MiuixIcons.Glass.DigitalStatistics, "详情"),
-            GlassNavigationItem(MiuixIcons.Glass.SettingsOutline, "设置"),
+            GlassNavigationItem(MiuixIcons.Symbol.HomeButton.toImageVector(), "首页"),
+            GlassNavigationItem(MiuixIcons.Symbol.Book.toImageVector(), "词库"),
+            GlassNavigationItem(MiuixIcons.Symbol.DigitalStatistics.toImageVector(), "详情"),
+            GlassNavigationItem(MiuixIcons.Symbol.Settings.toImageVector(), "设置"),
         )
     }
     // 按 Mishka 的 Glass 底栏参数：只传采样层和 24dp 横向留白，
@@ -684,7 +684,7 @@ fun DropdownOverlay(
                         )
                         if (checked) {
                             Icon(
-                                MiuixIcons.Basic.Check,
+                                MiuixIcons.Symbol.Ok.toImageVector(),
                                 contentDescription = null,
                                 modifier = Modifier
                                     .padding(end = 18.dp)

@@ -102,6 +102,12 @@ enum class ExportConflictMode(val label: String) {
     RENAME("不覆盖，自动加序号"),
 }
 
+enum class MultiFileExportMode(val label: String) {
+    ASK("每次询问"),
+    FILE("文件"),
+    ZIP("ZIP"),
+}
+
 data class QueueFile(
     val id: String,
     val name: String,
@@ -302,6 +308,7 @@ data class DictUiState(
     val exportDirectoryUri: String? = null,
     val exportDirectoryName: String = "Download",
     val exportConflictMode: ExportConflictMode = ExportConflictMode.RENAME,
+    val multiFileExportMode: MultiFileExportMode = MultiFileExportMode.ASK,
     val files: List<DictFile> = emptyList(),
     val currentFileId: String? = null,
     val processing: Boolean = false,
@@ -333,7 +340,7 @@ data class DictFile(
     val polyphonicHandled: Boolean = false,
     /** 处理完成时间（毫秒时间戳，0 表示尚未处理）；列表优先显示它，而非源文件修改时间。 */
     val processedAt: Long = 0L,
-    /** 导入时绑定的特殊格式快照；重启后重试仍使用原格式。 */
+    /** 绑定的特殊格式快照；成功处理后记录实际输出列，供重启及详情回写使用。 */
     val specialFormat: SpecialDictionaryFormat? = null,
 )
 

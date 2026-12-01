@@ -45,11 +45,12 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.glass.ChevronBackward
-import top.yukonga.miuix.kmp.icon.glass.HtmlViewer
-import top.yukonga.miuix.kmp.icon.glass.Link
-import top.yukonga.miuix.kmp.icon.glass.OpenWithOtherApp
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.HtmlViewer
+import top.yukonga.miuix.kmp.icon.symbol.Link
+import top.yukonga.miuix.kmp.icon.symbol.OpenWithOtherApp
+import top.yukonga.miuix.kmp.symbol.toImageVector
 
 private const val URL_SOURCE = "https://github.com/LikeLucia/dict"
 
@@ -132,10 +133,10 @@ fun AboutScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HeroAction(MiuixIcons.Glass.OpenWithOtherApp, "项目主页") {
+                        HeroAction(MiuixIcons.Symbol.OpenWithOtherApp.toImageVector(), "项目主页") {
                             openExternalLink(context, URL_SOURCE)
                         }
-                        HeroAction(MiuixIcons.Glass.HtmlViewer, "开放源代码许可", onOpenSourceLicenses)
+                        HeroAction(MiuixIcons.Symbol.HtmlViewer.toImageVector(), "开放源代码许可", onOpenSourceLicenses)
                     }
                     Spacer(Modifier.height(170.dp))
                 }
@@ -151,12 +152,12 @@ fun AboutScreen(
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         LinkRow(
-                            icon = MiuixIcons.Glass.Link,
+                            icon = MiuixIcons.Symbol.Link.toImageVector(),
                             title = "项目主页",
                             summary = "LikeLucia/dict",
                         ) { openExternalLink(context, URL_SOURCE) }
                         LinkRow(
-                            icon = MiuixIcons.Glass.HtmlViewer,
+                            icon = MiuixIcons.Symbol.HtmlViewer.toImageVector(),
                             title = "开放源代码许可",
                             summary = "第三方组件与数据来源",
                             onClick = onOpenSourceLicenses,
@@ -185,7 +186,7 @@ fun AboutScreen(
                 modifier = Modifier.size(40.dp),
             ) {
                 Icon(
-                    MiuixIcons.Glass.ChevronBackward,
+                    MiuixIcons.Symbol.ChevronBackward.toImageVector(),
                     contentDescription = "返回",
                     modifier = Modifier.size(24.dp),
                     tint = p.text,
@@ -273,7 +274,7 @@ private fun LinkRow(
             }
             Spacer(Modifier.width(8.dp))
             Icon(
-                MiuixIcons.Basic.ArrowRight,
+                MiuixIcons.Symbol.ChevronForward.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.size(width = 8.dp, height = 12.dp),
                 tint = p.text3,

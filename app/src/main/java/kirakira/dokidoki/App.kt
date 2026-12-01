@@ -61,6 +61,7 @@ import kirakira.dokidoki.data.FileSortMode
 import kirakira.dokidoki.data.InputEncoding
 import kirakira.dokidoki.data.ToneMode
 import kirakira.dokidoki.data.MainViewModel
+import kirakira.dokidoki.data.MultiFileExportMode
 import kirakira.dokidoki.data.SpecialDictionaryFormat
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.ui.components.DictBottomBar
@@ -203,8 +204,14 @@ fun DictApp(viewModel: MainViewModel) {
                 Toast.makeText(context, "所选词库没有可导出的处理结果", Toast.LENGTH_SHORT).show()
             } else {
                 if (payload.entries.size > 1) {
-                    pendingBatchExport = payload
-                    showExportZipDialog = true
+                    when (state.multiFileExportMode) {
+                        MultiFileExportMode.ASK -> {
+                            pendingBatchExport = payload
+                            showExportZipDialog = true
+                        }
+                        MultiFileExportMode.FILE -> startExport(payload, false)
+                        MultiFileExportMode.ZIP -> startExport(payload, true)
+                    }
                 } else {
                     startExport(payload, true)
                 }
@@ -392,6 +399,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                         onReplacePinyin = viewModel::setReplacePinyin,
                                                         onSetColumns = viewModel::setColumns,
                                                         onSetWeight = viewModel::setWeight,
+                                                        onSetMultiFileExportMode = viewModel::setMultiFileExportMode,
                                                         onPickExportDirectory = {
                                                             val initial = state.exportDirectoryUri?.let(Uri::parse)
                                                                 ?: Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload")
@@ -450,7 +458,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 onAdd = {
                                                                     specialFormatEdit = SpecialDictionaryFormat(
                                                                         id = UUID.randomUUID().toString(), name = "", fileNameMatch = "", headerName = "",
-                                                                        wordColumn = 1, codeColumn = 2, pinyinSeparator = " ", auxiliarySeparator = "", weight = "",
+                                                                        wordColumn = state.wordColumn, codeColumn = state.pinyinColumn, pinyinSeparator = " ", auxiliarySeparator = "", weight = "",
                                                                     )
                                                                 },
                                                                 onEdit = { specialFormatEdit = it },
@@ -482,6 +490,8 @@ fun DictApp(viewModel: MainViewModel) {
                                                             SpecialFormatEditScreen(
                                                                 format = format,
                                                                 onDetectColumns = viewModel::detectSpecialFormatColumns,
+                                                                wordColumn = state.wordColumn,
+                                                                codeColumn = state.pinyinColumn,
                                                                 onBack = { specialFormatEdit = null },
                                                                 onSave = { updated ->
                                                                     viewModel.saveSpecialFormat(updated)

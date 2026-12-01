@@ -79,10 +79,11 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.basic.TopAppBarState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.basic.Search
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.glass.GlassMotion
-import top.yukonga.miuix.kmp.icon.glass.File
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val DETAIL_PAGE_SIZE = 200
@@ -278,7 +279,7 @@ fun AmbiguityDetailScreen(
                                             ),
                                         ) {
                                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                Icon(MiuixIcons.Glass.File, null, Modifier.size(16.dp), tint = MiuixTheme.colorScheme.onTertiaryContainer)
+                                                Icon(MiuixIcons.Symbol.File.toImageVector(), null, Modifier.size(16.dp), tint = MiuixTheme.colorScheme.onTertiaryContainer)
                                             }
                                         }
                                         Spacer(Modifier.width(10.dp))
@@ -549,7 +550,7 @@ private fun JumpButton(
         shadowElevation = 4.dp,
     ) {
         Icon(
-            MiuixIcons.Basic.ArrowRight,
+            MiuixIcons.Symbol.ChevronForward.toImageVector(),
             contentDescription = description,
             modifier = Modifier.size(iconSize).rotate(animatedRotation),
             tint = tint,
@@ -778,7 +779,7 @@ private fun SearchField(
         textStyle = MiuixTheme.textStyles.main.copy(fontSize = 14.sp),
         leadingIcon = {
             Icon(
-                MiuixIcons.Basic.Search,
+                MiuixIcons.Symbol.Search.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.padding(start = 16.dp, end = 10.dp).size(17.dp),
                 tint = colors.onBackgroundVariant,

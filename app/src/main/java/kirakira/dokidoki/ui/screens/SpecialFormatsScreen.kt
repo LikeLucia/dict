@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +33,7 @@ import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.theme.DictTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -42,9 +42,10 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Add
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 
 @Composable
@@ -66,7 +67,7 @@ fun SpecialFormatsScreen(
                 trailingAction = {
                     GlassIconButton(onClick = onAdd, size = 44.dp) {
                         Icon(
-                            MiuixIcons.Glass.Add,
+                            MiuixIcons.Symbol.Add.toImageVector(),
                             contentDescription = "新增格式",
                             modifier = Modifier.size(28.dp),
                             tint = DictTheme.palette.text,
@@ -124,7 +125,7 @@ private fun SpecialFormatItem(
             )
             IconButton(onClick = onEdit) {
                 Icon(
-                    imageVector = MiuixIcons.Edit,
+                    imageVector = MiuixIcons.Symbol.Edit.toImageVector(),
                     contentDescription = "编辑配置",
                     modifier = Modifier.size(20.dp),
                     tint = p.text2,
@@ -132,7 +133,7 @@ private fun SpecialFormatItem(
             }
             IconButton(onClick = onDelete) {
                 Icon(
-                    imageVector = MiuixIcons.Delete,
+                    imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
                     contentDescription = "删除配置",
                     modifier = Modifier.size(20.dp),
                     tint = p.text2,
@@ -148,13 +149,13 @@ fun SpecialFormatEditScreen(
     onBack: () -> Unit,
     onSave: (SpecialDictionaryFormat) -> Unit,
     onDetectColumns: suspend (String, String, String, Boolean) -> Pair<Int, Int>?,
+    wordColumn: Int,
+    codeColumn: Int,
     bottomPadding: Dp = 150.dp,
 ) {
     val nameState = rememberTextFieldState(initialText = format.name)
     val fileNameState = rememberTextFieldState(initialText = format.fileNameMatch)
     val headerState = rememberTextFieldState(initialText = format.headerName)
-    val wordState = rememberTextFieldState(initialText = format.wordColumn.toString())
-    val codeState = rememberTextFieldState(initialText = format.codeColumn.toString())
     val pinyinState = rememberTextFieldState(initialText = format.pinyinSeparator)
     val auxiliaryState = rememberTextFieldState(initialText = format.auxiliarySeparator)
     val weightState = rememberTextFieldState(initialText = format.weight)
@@ -168,22 +169,19 @@ fun SpecialFormatEditScreen(
         name = nameState.text.toString().trim(),
         fileNameMatch = fileNameState.text.toString().trim(),
         headerName = headerState.text.toString().trim(),
-        wordColumn = wordState.text.toString().toIntOrNull() ?: 0,
-        codeColumn = codeState.text.toString().toIntOrNull() ?: 0,
+        wordColumn = wordColumn,
+        codeColumn = codeColumn,
         pinyinSeparator = pinyinState.text.toString(),
         auxiliarySeparator = auxiliaryState.text.toString(),
         weight = weightState.text.toString().trim(),
         alignFlypy = alignFlypy,
     )
     val valid = draft.isValid()
-    val blankSpace = LocalConfiguration.current.screenHeightDp.dp * 0.1f
+    val blankSpace = LocalConfiguration.current.screenHeightDp.dp * 0.06f
 
-    LaunchedEffect(exampleText, examplePinyinSeparator, exampleAuxiliarySeparator, alignFlypy) {
+    LaunchedEffect(exampleText, examplePinyinSeparator, exampleAuxiliarySeparator, alignFlypy, wordColumn, codeColumn) {
         exampleMessage = null
         if (exampleText.isBlank()) return@LaunchedEffect
-        // 识别期间若手动改过列号，不用较晚返回的识别结果覆盖它。
-        val previousWord = wordState.text.toString()
-        val previousCode = codeState.text.toString()
         delay(250)
         if (exampleText.isNotBlank()) exampleMessage = "正在识别列号…"
         try {
@@ -196,23 +194,19 @@ fun SpecialFormatEditScreen(
             if (exampleText.isBlank()) return@LaunchedEffect
             exampleMessage = when {
                 exampleText.length > 4096 -> "例句最多 4096 个字符，请只粘贴一行词条"
-                wordState.text.toString() != previousWord || codeState.text.toString() != previousCode ->
-                    "已保留手动列号；修改例句可重新识别"
                 columns == null -> if (alignFlypy) {
-                    "无法唯一识别，请检查 Tab 分列或连续小鹤编码，或手动填写列号"
+                    "无法唯一识别，请检查 Tab 分列或连续小鹤编码；列号跟随全局设置"
                 } else {
-                    "无法唯一识别，请检查 Tab 分列、音节分隔符或编码，或手动填写列号"
+                    "无法唯一识别，请检查 Tab 分列、音节分隔符或编码；列号跟随全局设置"
                 }
-                else -> {
-                    wordState.setTextAndPlaceCursorAtEnd(columns.first.toString())
-                    codeState.setTextAndPlaceCursorAtEnd(columns.second.toString())
-                    "已识别：词语第 ${columns.first} 列，拼音第 ${columns.second} 列"
-                }
+                columns.first != wordColumn || columns.second != codeColumn ->
+                    "识别为 ${columns.first} / ${columns.second} 列；当前跟随全局 $wordColumn / $codeColumn，请在全局设置调整"
+                else -> "与全局列设置一致：词语第 $wordColumn 列，编码第 $codeColumn 列"
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            exampleMessage = "暂时无法识别，请手动填写列号"
+            exampleMessage = "暂时无法识别；列号仍跟随全局设置"
         }
     }
 
@@ -238,8 +232,11 @@ fun SpecialFormatEditScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
-        MiuixField("词语列（1-128）", wordState, "输入词语所在列号")
-        MiuixField("编码列（1-128）", codeState, "输入编码所在列号")
+        BasicComponent(
+            title = "词语列 / 编码列",
+            summary = "跟随全局设置：$wordColumn / $codeColumn",
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        )
         if (!alignFlypy) {
             MiuixField("音节分隔符", pinyinState, "输入音节分隔符")
             MiuixField("辅助码分隔符（可留空）", auxiliaryState, "输入辅助码分隔符")

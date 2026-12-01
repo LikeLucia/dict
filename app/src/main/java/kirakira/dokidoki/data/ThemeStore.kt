@@ -33,6 +33,7 @@ data class SavedSettings(
     val exportDirectoryUri: String? = null,
     val exportDirectoryName: String = "Download",
     val exportConflictMode: ExportConflictMode = ExportConflictMode.RENAME,
+    val multiFileExportMode: MultiFileExportMode = MultiFileExportMode.ASK,
     /** 顶栏/轨道是否走玻璃材质。默认关闭，与 c001apk 的 blurBars 默认值一致。 */
     val blurBars: Boolean = false,
     val specialProfiles: List<SpecialDictionaryFormat> = emptyList(),
@@ -75,6 +76,7 @@ class ThemeStore(private val context: Context) {
     private val exportDirectoryUriKey = stringPreferencesKey("export_directory_uri")
     private val exportDirectoryNameKey = stringPreferencesKey("export_directory_name")
     private val exportConflictModeKey = stringPreferencesKey("export_conflict_mode")
+    private val multiFileExportModeKey = stringPreferencesKey("multi_file_export_mode")
     private val blurBarsKey = booleanPreferencesKey("blur_bars")
     private val specialProfilesKey = stringPreferencesKey("special_profiles")
 
@@ -115,6 +117,8 @@ class ThemeStore(private val context: Context) {
         exportDirectoryName = this[exportDirectoryNameKey]?.takeIf { it.isNotBlank() } ?: "Download",
         exportConflictMode = ExportConflictMode.entries.firstOrNull { it.name == this[exportConflictModeKey] }
             ?: ExportConflictMode.RENAME,
+        multiFileExportMode = MultiFileExportMode.entries.firstOrNull { it.name == this[multiFileExportModeKey] }
+            ?: MultiFileExportMode.ASK,
         blurBars = this[blurBarsKey] ?: false,
         specialProfiles = decodeSpecialFormats(this[specialProfilesKey]),
     )
@@ -192,6 +196,10 @@ class ThemeStore(private val context: Context) {
 
     suspend fun setExportConflictMode(mode: ExportConflictMode) {
         context.settingsDataStore.edit { it[exportConflictModeKey] = mode.name }
+    }
+
+    suspend fun setMultiFileExportMode(mode: MultiFileExportMode) {
+        context.settingsDataStore.edit { it[multiFileExportModeKey] = mode.name }
     }
 
     suspend fun setBlurBars(value: Boolean) {
