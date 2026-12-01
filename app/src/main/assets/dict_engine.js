@@ -421,8 +421,6 @@ function __detectSpecialFormatColumns(example,tokenSeparator,auxiliarySeparator,
  return empty.length===1?JSON.stringify([words[0].w+1,empty[0]+1]):none;
 }
 
-
-
 function specialConvertLine(raw,st){
  st.no++;
  const fmt=st.opt.specialFormat,t=raw.replace(/^\uFEFF/,'').trim();
