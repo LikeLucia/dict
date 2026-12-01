@@ -123,7 +123,7 @@ function __flypyCodes(character){
  return codes;
 }
 // 返回 match / mismatch / ambiguous / unsupported；后两种不能当作未匹配而回退改写。
-function __alignFlypyCode(word,code,tokenSeparator,auxiliarySeparator){
+function __alignFlypyCode(word,code){
  const units=segmentWord(word);
  if(!units.length||!units.some(unit=>unit.han)||!code)return 'mismatch';
  if(units.length>256||word.length>16384||code.length>16384)return 'unsupported';
@@ -132,31 +132,20 @@ function __alignFlypyCode(word,code,tokenSeparator,auxiliarySeparator){
   const unit=units[ui],candidates=unit.han?__flypyCodes(unit.text):[unit.text],next=new Map();
   if(!candidates.length)return 'unsupported';
   for(const [offset,ways] of positions){
-   const starts=[offset];
-   if(ui>0&&tokenSeparator&&code.startsWith(tokenSeparator,offset))starts.push(offset+tokenSeparator.length);
-   for(const start of starts){
-    const ends=new Set();
-    for(const candidate of candidates){
-     if(++work>65536)return 'unsupported';
-     if(!code.startsWith(candidate,start))continue;
-     const end=start+candidate.length;ends.add(end);
-     if(unit.han&&auxiliarySeparator&&code.startsWith(auxiliarySeparator,end)){
-      let at=end+auxiliarySeparator.length;
-      while(/^[a-z]{2}$/i.test(code.slice(at,at+2))){
-       if(++work>65536)return 'unsupported';
-       at+=2;ends.add(at);
-       if(code[at]!==',')break;at++;
-      }
-     }
-    }
-    for(const end of ends)next.set(end,Math.min(2,(next.get(end)||0)+ways));
+   const ends=new Set();
+   for(const candidate of candidates){
+    if(++work>65536)return 'unsupported';
+    if(!code.startsWith(candidate,offset))continue;
+    ends.add(offset+candidate.length);
    }
+   for(const end of ends)next.set(end,Math.min(2,(next.get(end)||0)+ways));
   }
   if(!next.size)return 'mismatch';positions=next;
  }
  const count=positions.get(code.length)||0;
  return count===1?'match':count>1?'ambiguous':'mismatch';
 }
+
 function state(opt){return{opt:{...opt},phase:'start',header:[],no:0,coded:0,counts:{},samples:[],missing:new Set(),polyphonic:0,polyphonicSamples:[],polyphonicDetails:[],auxStripped:0,sortOriginal:false}}
 function note(st,why,raw){st.counts[why]=(st.counts[why]||0)+1;if(st.samples.length<60)st.samples.push('第 '+st.no+' 行 '+why+'：'+raw.slice(0,180));return raw}
 function headerColumns(st){const h=st.header;let found=false,a=null;
@@ -379,7 +368,10 @@ function finishSpecialFields(fields,fmt){
 // 例句识别只读取字段，复用特殊格式的音节/辅助码匹配，不启动或改写处理状态。
 function __detectSpecialFormatColumns(example,tokenSeparator,auxiliarySeparator,alignFlypy=false){
  const none='null';
- if(typeof example!=='string'||example.length>4096||!tokenSeparator||tokenSeparator.length>16||/[\t\r\n]/.test(tokenSeparator)||auxiliarySeparator.length>16||/[\t\r\n]/.test(auxiliarySeparator))return none;
+ if(typeof example!=='string'||example.length>4096||(!alignFlypy&&(
+  !tokenSeparator||tokenSeparator.length>16||/[\t\r\n]/.test(tokenSeparator)||
+  auxiliarySeparator.length>16||/[\t\r\n]/.test(auxiliarySeparator)
+ )))return none;
  const lines=example.replace(/\r\n?/g,'\n').split('\n').filter(line=>line.trim()!=='');
  if(lines.length!==1||lines[0].replace(/^\uFEFF/,'').trimStart().startsWith('#'))return none;
  // 手机键盘不便输入 Tab，同时接受明确写出的反斜杠 t；不按空格拆列。
@@ -394,7 +386,7 @@ function __detectSpecialFormatColumns(example,tokenSeparator,auxiliarySeparator,
  for(const candidate of words){
   for(let p=0;p<fields.length;p++){
    if(p===candidate.w||!fields[p].trim())continue;
-   const alignment=alignFlypy?__alignFlypyCode(candidate.word,fields[p],tokenSeparator,auxiliarySeparator):'mismatch';
+   const alignment=alignFlypy?__alignFlypyCode(candidate.word,fields[p]):'mismatch';
    if(alignFlypy?alignment==='match':analyzeMixedCode(candidate.word,fields[p],{aux:auxiliarySeparator},tokenSeparator)){
     matches.push([candidate.w+1,p+1]);
     if(matches.length>1)return none;
@@ -413,6 +405,8 @@ function __detectSpecialFormatColumns(example,tokenSeparator,auxiliarySeparator,
  return empty.length===1?JSON.stringify([words[0].w+1,empty[0]+1]):none;
 }
 
+
+
 function specialConvertLine(raw,st){
  st.no++;
  const fmt=st.opt.specialFormat,t=raw.replace(/^\uFEFF/,'').trim();
@@ -420,21 +414,27 @@ function specialConvertLine(raw,st){
  if(st.specialPhase==='header'){if(/^\.\.\.(?:\s+#.*)?$/.test(t))st.specialPhase='body';return raw}
  if(!st.specialPhase){if(!t||t.startsWith('#'))return raw;if(t==='---'||/^%YAML\b/.test(t)){st.specialPhase='header';return raw}st.specialPhase='body'}
  if(!t||t.startsWith('#'))return raw;
- const fieldSeparator=String.fromCharCode(9),tokenSeparator=String(fmt.pinyinSeparator||''),auxiliarySeparator=String(fmt.auxiliarySeparator||'');
+ const alignFlypy=fmt.alignFlypy===true;
+ const fieldSeparator=String.fromCharCode(9);
+ // 对齐模式只接受连续小鹤两码；其他模式继续使用配置的分隔符。
+ const tokenSeparator=alignFlypy?'':String(fmt.pinyinSeparator||'');
+ const auxiliarySeparator=alignFlypy?'':String(fmt.auxiliarySeparator||'');
  const w=Number(fmt.wordColumn)-1,p=Number(fmt.codeColumn)-1;
- if(!fieldSeparator||!tokenSeparator)throw Error('特殊词库列分隔符和音节分隔符不能为空');
+ if(!fieldSeparator||(!alignFlypy&&!tokenSeparator))throw Error('特殊词库列分隔符和音节分隔符不能为空');
  if(!Number.isInteger(w)||!Number.isInteger(p)||w<0||p<0||w>=128||p>=128||w===p)throw Error('特殊词库词语列和编码列须为不同的 1–128 正整数');
  const fields=raw.split(fieldSeparator),word=(fields[w]||'').replace(/^\uFEFF/,'');
  if(!word)return note(st,'缺少词语列',raw);
  if(!Array.from(word).some(isHan))return note(st,'无汉字可刷拼音',raw);
  const current=fields[p]||'';
- const alignment=current.trim()&&st.opt.replacePinyin&&fmt.alignFlypy===true?__alignFlypyCode(word,current,tokenSeparator,auxiliarySeparator):'mismatch';
- const preserveReason=alignment==='ambiguous'?'逐段对齐有歧义，保留原编码':alignment==='unsupported'?'逐段对齐缺读音或超限，保留原编码':'已有拼音保留';
+ const alignment=current.trim()&&st.opt.replacePinyin&&alignFlypy?__alignFlypyCode(word,current):'mismatch';
+ const preserveReason=alignment==='ambiguous'?'逐段对齐有歧义，保留原编码':alignment==='unsupported'?'逐段对齐缺读音或超限，保留原编码':alignment==='mismatch'&&alignFlypy?'小鹤对齐不匹配，保留原编码':'已有拼音保留';
  if(current.trim()&&(!st.opt.replacePinyin||alignment!=='mismatch')){
   const before=fields.join(fieldSeparator),after=finishSpecialFields(fields,fmt);
   if(after!==before){st.weights=(st.weights||0)+1;if(alignment==='ambiguous'||alignment==='unsupported')note(st,preserveReason,raw);return after}
   return note(st,preserveReason,raw);
  }
+ // 对齐模式不回退到配置分隔符解析；未知或不匹配编码原样保留。
+ if(alignFlypy&&current.trim())return note(st,preserveReason,raw);
  const opt={...st.opt,aux:auxiliarySeparator};
  if(!current.trim()){
   const generated=generateMixedCode(word,st,false,tokenSeparator);

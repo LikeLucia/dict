@@ -162,8 +162,8 @@ fun SpecialFormatEditScreen(
     val exampleState = rememberTextFieldState()
     var exampleMessage by remember { mutableStateOf<String?>(null) }
     val exampleText = exampleState.text.toString()
-    val examplePinyinSeparator = pinyinState.text.toString()
-    val exampleAuxiliarySeparator = auxiliaryState.text.toString()
+    val examplePinyinSeparator = if (alignFlypy) "" else pinyinState.text.toString()
+    val exampleAuxiliarySeparator = if (alignFlypy) "" else auxiliaryState.text.toString()
     val draft = format.copy(
         name = nameState.text.toString().trim(),
         fileNameMatch = fileNameState.text.toString().trim(),
@@ -198,7 +198,11 @@ fun SpecialFormatEditScreen(
                 exampleText.length > 4096 -> "例句最多 4096 个字符，请只粘贴一行词条"
                 wordState.text.toString() != previousWord || codeState.text.toString() != previousCode ->
                     "已保留手动列号；修改例句可重新识别"
-                columns == null -> "无法唯一识别，请检查 Tab 分列、音节分隔符或编码，或手动填写列号"
+                columns == null -> if (alignFlypy) {
+                    "无法唯一识别，请检查 Tab 分列或连续小鹤编码，或手动填写列号"
+                } else {
+                    "无法唯一识别，请检查 Tab 分列、音节分隔符或编码，或手动填写列号"
+                }
                 else -> {
                     wordState.setTextAndPlaceCursorAtEnd(columns.first.toString())
                     codeState.setTextAndPlaceCursorAtEnd(columns.second.toString())
@@ -236,8 +240,10 @@ fun SpecialFormatEditScreen(
         }
         MiuixField("词语列（1-128）", wordState, "输入词语所在列号")
         MiuixField("编码列（1-128）", codeState, "输入编码所在列号")
-        MiuixField("音节分隔符", pinyinState, "输入音节分隔符")
-        MiuixField("辅助码分隔符（可留空）", auxiliaryState, "输入辅助码分隔符")
+        if (!alignFlypy) {
+            MiuixField("音节分隔符", pinyinState, "输入音节分隔符")
+            MiuixField("辅助码分隔符（可留空）", auxiliaryState, "输入辅助码分隔符")
+        }
         MiuixField("权重（可留空）", weightState, "输入权重，可留空")
         DictCard(Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, end = 12.dp)) {
             SettingsRow(

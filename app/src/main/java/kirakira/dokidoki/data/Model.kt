@@ -27,13 +27,17 @@ data class SpecialDictionaryFormat(
     val weight: String = "",
     val alignFlypy: Boolean = false,
 ) {
-    fun isValid(): Boolean =
-        id.isNotBlank() && name.isNotBlank() && fileNameMatch.isNotBlank() && headerName.isNotBlank() &&
-            pinyinSeparator.isNotEmpty() && wordColumn in 1..128 && codeColumn in 1..128 && wordColumn != codeColumn &&
+    fun isValid(): Boolean {
+        val separatorFieldsValid = listOf(pinyinSeparator, auxiliarySeparator)
+            .all { it.length <= 16 }
+        return id.isNotBlank() && name.isNotBlank() && fileNameMatch.isNotBlank() && headerName.isNotBlank() &&
+            (alignFlypy || pinyinSeparator.isNotEmpty()) &&
+            wordColumn in 1..128 && codeColumn in 1..128 && wordColumn != codeColumn &&
             listOf(name, fileNameMatch, headerName, pinyinSeparator, auxiliarySeparator, weight)
                 .all { it.length <= 256 && '\n' !in it && '\r' !in it } &&
-            listOf(pinyinSeparator, auxiliarySeparator).all { it.length <= 16 } &&
+            separatorFieldsValid &&
             (weight.isBlank() || weight.toIntOrNull()?.let { it >= 0 } == true)
+    }
 
     fun toJsonObject(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("fileNameMatch", fileNameMatch)
