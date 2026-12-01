@@ -100,7 +100,7 @@ const ready=Promise.resolve();
 function getOpt(){const w=$('wordCol').value,p=$('pyCol').value,s=$('auxSep').value;if(!/^[1-9]\d*$/.test(w)||!/^[1-9]\d*$/.test(p)||!Number.isSafeInteger(+w)||!Number.isSafeInteger(+p)||w===p)throw Error('列号须为不同的正整数');if(!s||/[\s'’a-zA-Z0-9ü\u0300-\u036f]/u.test(s))throw Error('辅助码分隔符请使用非字母数字、非空白、非撇号符号');const auxType=$('auxType').value;return{mode:$('mode').value,toneType:$('toneType').value,w:+w-1,p:+p-1,sep:$('sep').value,encoding:$('enc').value,replace:$('replace').checked,aux:s,auxType,table:tables.get(auxType)}}
 // 独立核对器：小鹤声韵键位参考 https://github.com/rime/rime-double-pinyin/blob/master/double_pinyin_flypy.schema.yaml
 // 不复用只验全拼形态的 analyzeMixedCode；不按权重猜读音，也不改写命中的编码。
-var __flypyCodeCache=new Map();
+var __flypyCodeCache=new Map(),__flypyReadingCache=new Map();
 function __flypySyllable(reading){
  const n=String(reading).normalize('NFD').replace(/[̄́̌̀]/g,'').normalize('NFC').toLowerCase().replace(/[0-5]$/,'').replace(/ü/g,'v');
  const zero={a:['aa'],o:['oo'],e:['ee'],ai:['ai','ad'],ei:['ei','ew'],ao:['ao','ac'],ou:['ou','oz'],an:['an','aj'],en:['en','ef'],ang:['ah'],eng:['eg'],er:['er'],ong:['os'],hm:['hm'],ng:['ng']};
@@ -114,9 +114,11 @@ function __flypySyllable(reading){
  return codes;
 }
 function __flypyReadingCandidates(character){
+ const cached=__flypyReadingCache.get(character);if(cached!==undefined)return cached;
  const readings=Object.keys(__ziWeights[character]||{});
  const all=pinyinPro.polyphonic(character,{type:'array',toneType:'none',v:true});
  if(Array.isArray(all)&&Array.isArray(all[0]))readings.push(...all[0]);
+ if(__flypyReadingCache.size<4096)__flypyReadingCache.set(character,readings);
  return readings;
 }
 function __flypyCodes(character){
@@ -342,7 +344,7 @@ function defaultRimeLayout(fields,no,opt){
  return{input:fields,w:0,p:1,has:true};
 }
 var __ziWeights={},__ziMetadata=new Map();
-function __setPinyinWeights(json){__ziWeights=JSON.parse(json);__ziMetadata.clear();__flypyCodeCache.clear();}
+function __setPinyinWeights(json){__ziWeights=JSON.parse(json);__ziMetadata.clear();__flypyCodeCache.clear();__flypyReadingCache.clear();}
 function __ziInfo(ch){
  var cached=__ziMetadata.get(ch);if(cached!==undefined)return cached;
  var m=__ziWeights[ch],poly=!!m&&Object.keys(m).length>=2,best='',bestWeight=-1;
