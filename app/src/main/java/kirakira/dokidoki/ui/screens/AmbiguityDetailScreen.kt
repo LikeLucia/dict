@@ -321,8 +321,8 @@ fun AmbiguityDetailScreen(
                                 last = index == shown.lastIndex,
                                 replaceMode = replaceMode,
                                 onLongPress = { replaceMode = true },
-                                onReplaceReading = { line, index, reading, replacementValue, expectedValue ->
-                                    val updated = onReplaceReading(line, index, reading, replacementValue, expectedValue, entry.word.takeIf { it.isNotBlank() })
+                                onReplaceReading = { line, index, reading, replacementValue, expectedValue, expectedWord ->
+                                    val updated = onReplaceReading(line, index, reading, replacementValue, expectedValue, expectedWord)
                                     if (updated) refreshVersion++
                                     updated
                                 },
