@@ -75,6 +75,8 @@ class MainViewModel(
     private val sessionDetailDirectory = File(sessionDirectory, "details")
     private val sessionFile = File(sessionDirectory, "session.json")
     private val sessionWriteMutex = Mutex()
+    private val outputPatchMutex = Mutex()
+    private val ambiguousReadingOverrides = LinkedHashMap<String, LinkedHashMap<String, String>>()
     private val sessionRevision = AtomicLong()
     private var lastWrittenSessionRevision = 0L
     private var restoredLegacySession = false
@@ -85,6 +87,7 @@ class MainViewModel(
         val outputsByFile: Map<String, List<ProcessOutput>>,
         val resultsByFile: Map<String, ProcessResult>,
         val lastRunFileIds: List<String>,
+        val readingOverrides: Map<String, Map<String, String>> = emptyMap(),
     )
 
     private val sessionRestoreJob = viewModelScope.launch(Dispatchers.IO) { restoreSession() }
@@ -192,6 +195,10 @@ class MainViewModel(
             resultsByFile.clear()
             resultsByFile.putAll(restoredResults)
             lastRunFileIds = runIds.toMutableList()
+            synchronized(ambiguousReadingOverrides) {
+                ambiguousReadingOverrides.clear()
+                snapshot.readingOverrides.forEach { (id, values) -> ambiguousReadingOverrides[id] = LinkedHashMap(values) }
+            }
             _state.update { current ->
                 current.copy(
                     files = restoredFiles,
@@ -261,12 +268,30 @@ class MainViewModel(
         }
         val runIdsJson = root.optJSONArray("lastRunFileIds") ?: JSONArray()
         val runIds = List(runIdsJson.length()) { runIdsJson.optString(it) }.filter(::isSafeSessionId)
+        val overridesJson = root.optJSONObject("readingOverrides") ?: JSONObject()
+        val readingOverrides = linkedMapOf<String, Map<String, String>>()
+        val overrideIds = overridesJson.keys()
+        while (overrideIds.hasNext()) {
+            val id = overrideIds.next()
+            if (!isSafeSessionId(id)) continue
+            val valuesJson = overridesJson.optJSONObject(id) ?: continue
+            val values = linkedMapOf<String, String>()
+            val keys = valuesJson.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (!Regex("^[1-9]\\d*:[0-9]+$").matches(key)) continue
+                val value = valuesJson.optString(key).takeIf { it.isNotBlank() && it != "null" && it.length <= 64 } ?: continue
+                values[key] = value
+            }
+            if (values.isNotEmpty()) readingOverrides[id] = values
+        }
         return SessionSnapshot(
             files = restoredFiles,
             currentFileId = root.optNullableString("currentFileId"),
             outputsByFile = outputs,
             resultsByFile = results,
             lastRunFileIds = runIds,
+            readingOverrides = readingOverrides,
         )
     }
 
@@ -278,6 +303,7 @@ class MainViewModel(
             outputsByFile = outputsByFile.mapValues { it.value.toList() },
             resultsByFile = resultsByFile.toMap(),
             lastRunFileIds = lastRunFileIds.toList(),
+            readingOverrides = readingOverridesSnapshot(),
         )
         val revision = sessionRevision.incrementAndGet()
         return try {
@@ -333,6 +359,11 @@ class MainViewModel(
             }
         })
         put("lastRunFileIds", JSONArray().apply { snapshot.lastRunFileIds.forEach { put(it) } })
+        put("readingOverrides", JSONObject().apply {
+            snapshot.readingOverrides.forEach { (id, values) ->
+                put(id, JSONObject().apply { values.forEach { (key, value) -> put(key, value) } })
+            }
+        })
     }
 
     private fun encodeDictFile(file: DictFile) = JSONObject().apply {
@@ -411,6 +442,14 @@ class MainViewModel(
             samples = List(samplesJson.length()) { samplesJson.optString(it) },
             missingChars = json.optString("missingChars"),
         )
+    }
+
+    private fun readingOverridesSnapshot(): Map<String, Map<String, String>> = synchronized(ambiguousReadingOverrides) {
+        ambiguousReadingOverrides.mapValues { it.value.toMap() }
+    }
+
+    private fun clearReadingOverrides(fileId: String) {
+        synchronized(ambiguousReadingOverrides) { ambiguousReadingOverrides.remove(fileId) }
     }
 
     private fun safeSessionArtifact(name: String): String? =
@@ -779,6 +818,7 @@ class MainViewModel(
         autoExportPayload = null
         val cancelledArtifacts = mutableListOf<File>()
         cancelledIds.forEach { id ->
+            clearReadingOverrides(id)
             inputFiles.remove(id)?.file?.let(cancelledArtifacts::add)
             outputsByFile.remove(id)?.forEach { output ->
                 cancelledArtifacts.add(output.file)
@@ -919,6 +959,7 @@ class MainViewModel(
                         ProcessMode.AUX_ONLY -> FileStatus.AUX_DONE
                     }
                     // No suspension between checking eligibility and publishing metadata.
+                    clearReadingOverrides(item.fileId)
                     outputsByFile[item.fileId] = durableOutputs
                     resultsByFile[item.fileId] = result
                     processedIds.add(item.fileId)
@@ -1110,6 +1151,7 @@ class MainViewModel(
         val activeWasDeleted = activeFileId?.let { it in ids } == true
         processingQueue.removeAll { it.fileId in ids }
         ids.forEach { id ->
+            clearReadingOverrides(id)
             inputFiles.remove(id)?.file?.let(deletedArtifacts::add)
             outputsByFile.remove(id)?.forEach { output ->
                 deletedArtifacts.add(output.file)
@@ -1324,31 +1366,50 @@ class MainViewModel(
         line: Int,
         syllableIndex: Int,
         reading: String,
+        replacementValue: String? = null,
+        expectedValue: String? = null,
     ): Boolean = withContext(Dispatchers.IO) {
-        val output = outputsByFile[fileId].orEmpty().firstOrNull() ?: return@withContext false
-        val state = _state.value
-        val patched = OutputLinePatcher.replaceReading(
-            output = output.file,
-            line = line,
-            pinyinColumn = state.pinyinColumn,
-            syllableIndex = syllableIndex,
-            reading = reading,
-            auxSeparator = state.auxSeparator,
-        )
-        if (!patched) return@withContext false
-        _state.update { current ->
-            current.copy(
-                files = current.files.map {
-                    if (it.id == fileId) {
-                        it.copy(polyphonicHandled = true, hasOutput = true,
-                            processedAt = if (it.processedAt > 0L) it.processedAt else System.currentTimeMillis(),
-                            meta = formatSize(it.sizeBytes) + " · 已处理")
-                    } else it
-                },
+        outputPatchMutex.withLock {
+            if (_state.value.processing) return@withLock false
+            val outputs = outputsByFile[fileId].orEmpty()
+            val output = outputs.firstOrNull() ?: return@withLock false
+            val current = _state.value
+            val format = current.files.firstOrNull { it.id == fileId }?.specialFormat
+            if (format != null && (replacementValue == null || expectedValue == null)) return@withLock false
+            val patched = OutputLinePatcher.replaceReading(
+                output = output.file,
+                line = line,
+                pinyinColumn = format?.codeColumn ?: current.pinyinColumn,
+                wordColumn = format?.wordColumn ?: current.wordColumn,
+                syllableIndex = syllableIndex,
+                reading = reading,
+                auxSeparator = format?.auxiliarySeparator ?: current.auxSeparator,
+                tokenSeparator = format?.pinyinSeparator,
+                alignFlypy = format?.alignFlypy == true,
+                replacementValue = replacementValue,
+                expectedValue = expectedValue,
             )
+            if (!patched) return@withLock false
+            outputsByFile[fileId] = outputs.mapIndexed { index, item ->
+                if (index == 0) item.copy(sizeBytes = item.file.length()) else item
+            }
+            synchronized(ambiguousReadingOverrides) {
+                ambiguousReadingOverrides.getOrPut(fileId) { linkedMapOf() }["$line:$syllableIndex"] = reading
+            }
+            _state.update { state ->
+                state.copy(
+                    files = state.files.map {
+                        if (it.id == fileId) {
+                            it.copy(polyphonicHandled = true, hasOutput = true,
+                                processedAt = if (it.processedAt > 0L) it.processedAt else System.currentTimeMillis(),
+                                meta = formatSize(it.sizeBytes) + " · 已处理")
+                        } else it
+                    },
+                )
+            }
+            persistSession()
+            true
         }
-        persistSession()
-        true
     }
 
     suspend fun readAmbiguousPage(fileId: String, offset: Int, limit: Int, query: String): AmbiguousDetailPage =
@@ -1356,7 +1417,26 @@ class MainViewModel(
             val summary = _state.value.result.ambiguousFiles.firstOrNull { it.fileId == fileId }
                 ?: return@withContext AmbiguousDetailPage(emptyList(), null)
             val activeContext = coroutineContext
-            AmbiguousDetailReader.readPage(summary, offset, limit, query) { activeContext.ensureActive() }
+            val page = AmbiguousDetailReader.readPage(summary, offset, limit, query) { activeContext.ensureActive() }
+            val overrides = synchronized(ambiguousReadingOverrides) { ambiguousReadingOverrides[fileId]?.toMap().orEmpty() }
+            if (overrides.isEmpty()) return@withContext page
+            page.copy(entries = page.entries.map { entry ->
+                val pinyinParts = entry.pinyin.split(' ').toMutableList()
+                var pinyinChanged = false
+                val readings = entry.readings.map { reading ->
+                    val selected = overrides["${entry.line}:${reading.index}"] ?: return@map reading
+                    if (selected == reading.used) return@map reading
+                    if (reading.index in pinyinParts.indices) {
+                        pinyinParts[reading.index] = selected
+                        pinyinChanged = true
+                    }
+                    val alternatives = (reading.others + reading.used)
+                        .filter { it.isNotBlank() && it != selected }
+                        .distinct()
+                    reading.copy(used = selected, others = alternatives)
+                }
+                entry.copy(readings = readings, pinyin = if (pinyinChanged) pinyinParts.joinToString(" ") else entry.pinyin)
+            })
         }
 
     fun openLibraryFile(id: String) {
