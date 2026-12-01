@@ -450,7 +450,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 onAdd = {
                                                                     specialFormatEdit = SpecialDictionaryFormat(
                                                                         id = UUID.randomUUID().toString(), name = "", fileNameMatch = "", headerName = "",
-                                                                        wordColumn = 1, codeColumn = 2, pinyinSeparator = "'", auxiliarySeparator = "", weight = "",
+                                                                        wordColumn = 1, codeColumn = 2, pinyinSeparator = " ", auxiliarySeparator = "", weight = "",
                                                                     )
                                                                 },
                                                                 onEdit = { specialFormatEdit = it },

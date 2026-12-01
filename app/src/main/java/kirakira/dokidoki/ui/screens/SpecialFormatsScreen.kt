@@ -176,7 +176,7 @@ fun SpecialFormatEditScreen(
         alignFlypy = alignFlypy,
     )
     val valid = draft.isValid()
-    val blankSpace = LocalConfiguration.current.screenHeightDp.dp * 0.2f
+    val blankSpace = LocalConfiguration.current.screenHeightDp.dp * 0.1f
 
     LaunchedEffect(exampleText, examplePinyinSeparator, exampleAuxiliarySeparator, alignFlypy) {
         exampleMessage = null

@@ -195,7 +195,7 @@ function matchesCode(code,word,opt){
  const chars=Array.from(word),text=code.trim();
  if(!chars.length)return false;
  if(chars.every(c=>isHan(c))){
-  const tokens=text.split(/[\s'’]+/).filter(Boolean);
+  const tokens=text.split(/ +/).filter(Boolean);
   return tokens.length===chars.length&&tokens.every(token=>__matchesStandardSyllable(token.split(opt.aux)[0]));
  }
  // 中英混排词条：只有汉字部分需要是完整音节，英文/数字段按字面保留。
@@ -219,7 +219,7 @@ function parseRow(raw,opt,w,codeColumns){
    if(p>w){
     const word=field(w),count=Array.from(word).length;let n=0;
     for(let end=p;end<spans.length;end++){
-     n+=field(end).split(/[\s'’]+/).filter(Boolean).length;
+     n+=field(end).split(/ +/).filter(Boolean).length;
      if(n===count){add(p,end+1,word);break}if(n>count)break;
     }
    }else{
@@ -252,16 +252,16 @@ function legacyConvertLine(raw,st,parsed=null){st.no++;const t=raw.replace(/^\uF
   const cells=[];for(let j=0;j<mixed.tokenToUnit.length;j++){const u=mixed.tokenToUnit[j];if(u>=0)cells.push(mixed.units[u].text)}
   const missing=cells.filter(c=>!st.opt.table.has(c)||!validAux(st.opt.table.get(c)));if(missing.length){missing.forEach(c=>st.missing.add(c));return note(st,'缺辅助码',raw)}
   if(!o.replace&&mixed.tokens.some((tk,j)=>mixed.tokenToUnit[j]>=0&&tk.text.includes(o.aux)))return note(st,'已有辅助码',raw);
-  let k=0;const out=py.replace(/[^\s'’]+/g,tk=>{const u=mixed.tokenToUnit[k++];return u<0?tk.toLowerCase():tk.split(o.aux)[0]+o.aux+st.opt.table.get(mixed.units[u].text)});
+  let k=0;const out=py.replace(/[^ ]+/g,tk=>{const u=mixed.tokenToUnit[k++];return u<0?tk.toLowerCase():tk.split(o.aux)[0]+o.aux+st.opt.table.get(mixed.units[u].text)});
   st.coded++;st.auxAdded=(st.auxAdded||0)+1;const [a,b]=spans[o.p];return raw.slice(0,a)+out+raw.slice(b)
  }
- const tokens=py.match(/[^\s'’]+/g)||[],bases=tokens.map(x=>x.split(o.aux)[0]);if(!tokens.length||bases.some(x=>!validSyllable(x)))return note(st,'拼音列不合法',raw);const chars=Array.from(word);if(chars.length!==tokens.length)return note(st,'字音数量不匹配',raw);let missing=chars.filter(c=>!st.opt.table.has(c)||!validAux(st.opt.table.get(c)));if(missing.length){missing.forEach(c=>st.missing.add(c));return note(st,'缺辅助码',raw)}if(!o.replace&&tokens.some(x=>x.includes(o.aux)))return note(st,'已有辅助码',raw);let i=0;const out=py.replace(/[^\s'’]+/g,()=>bases[i]+o.aux+st.opt.table.get(chars[i++]));st.coded++;st.auxAdded=(st.auxAdded||0)+1;const [a,b]=spans[o.p];return raw.slice(0,a)+out+raw.slice(b)
+ const tokens=py.match(/[^ ]+/g)||[],bases=tokens.map(x=>x.split(o.aux)[0]);if(!tokens.length||bases.some(x=>!validSyllable(x)))return note(st,'拼音列不合法',raw);const chars=Array.from(word);if(chars.length!==tokens.length)return note(st,'字音数量不匹配',raw);let missing=chars.filter(c=>!st.opt.table.has(c)||!validAux(st.opt.table.get(c)));if(missing.length){missing.forEach(c=>st.missing.add(c));return note(st,'缺辅助码',raw)}if(!o.replace&&tokens.some(x=>x.includes(o.aux)))return note(st,'已有辅助码',raw);let i=0;const out=py.replace(/[^ ]+/g,()=>bases[i]+o.aux+st.opt.table.get(chars[i++]));st.coded++;st.auxAdded=(st.auxAdded||0)+1;const [a,b]=spans[o.p];return raw.slice(0,a)+out+raw.slice(b)
 }
 function stripAuxFromRow(raw,st,row,p){
  const spans=row.spans;if(!spans||!spans[p])return raw;
  const [a,b]=spans[p];const py=raw.slice(a,b);
  if(!py.trim())return raw;
- const out=py.replace(/[^\s'’]+/g,token=>token.split(st.opt.aux)[0]);
+ const out=py.replace(/[^ ]+/g,token=>token.split(st.opt.aux)[0]);
  if(out===py)return raw;
  st.auxStripped=(st.auxStripped||0)+1;
  return raw.slice(0,a)+out+raw.slice(b);
@@ -356,7 +356,7 @@ function generateSyllables(word,st){
  if(syll.length!==Array.from(word).length||syll.some(x=>!validSyllable(x)))return null;
  return applyZiReadings(word,syll,toneType);
 }
-function generateMixedCode(word,st,addAux,tokenSeparator="'"){
+function generateMixedCode(word,st,addAux,tokenSeparator=" "){
  const o=st.opt,units=segmentWord(word),parts=[];
  for(let i=0;i<units.length;i++){
   const u=units[i];
@@ -497,7 +497,7 @@ function replaceMixedPinyinInRow(raw,st,row,w,p,addAux,replaceAux){
   if(missing.length){missing.forEach(u=>st.missing.add(u.text));return note(st,'缺辅助码',raw)}
  }
  let k=0;
- const out=py.replace(/[^\s'’]+/g,token=>{
+ const out=py.replace(/[^ ]+/g,token=>{
   const ui=mixed.tokenToUnit[k++];if(ui<0)return token.toLowerCase();
   const base=token.split(o.aux)[0],suffix=token.slice(base.length);
   let tail=suffix;
@@ -519,11 +519,11 @@ function replacePinyinInRow(raw,st,row,w,p,addAux,replaceAux){
   const missing=chars.filter(c=>!o.table.has(c)||!validAux(o.table.get(c)));
   if(missing.length){missing.forEach(c=>st.missing.add(c));return note(st,'缺辅助码',raw)}
  }
- const [a,b]=spans[p],py=raw.slice(a,b),tokens=py.match(/[^\s'’]+/g)||[];
+ const [a,b]=spans[p],py=raw.slice(a,b),tokens=py.match(/[^ ]+/g)||[];
  if(tokens.length!==chars.length)return note(st,'字音数量不匹配',raw);
  if(tokens.some(x=>!validSyllable(x.split(o.aux)[0])))return note(st,'拼音列不合法',raw);
  let i=0;
- const out=py.replace(/[^\s'’]+/g,token=>{
+ const out=py.replace(/[^ ]+/g,token=>{
   const base=token.split(o.aux)[0],suffix=token.slice(base.length);
   let tail=suffix;
   if(suffix){if(replaceAux)tail=o.aux+o.table.get(chars[i]);}
@@ -538,7 +538,7 @@ function canonicalReading(reading){
  return 'ā'.normalize('NFC')==='ā'?symbol.normalize('NFC'):symbol;
 }
 function notePolyphonic(st,word,output,layout,generated){
- const chars=Array.from(word);if(chars.length<2)return;
+ const chars=Array.from(word);if(!generated||chars.length<2)return;
  const hits=chars.filter(isPolyphonicChar);if(!hits.length)return;
  const p=layout.p==null?layout.w+1:layout.p,row=parseRow(output,st.opt,layout.w,[p]);
  const code=!row.ambiguous?(row.fields[p]||''):'';
@@ -566,7 +566,7 @@ function notePolyphonic(st,word,output,layout,generated){
   st.polyphonicDetails.push({line:st.no,word:word,characters:unique,pinyin:mixed?code:'',readings:readings});
   return;
  }
- const tokens=code.trim().split(/[\s'’]+/).filter(Boolean).map(x=>x.split(st.opt.aux)[0]);
+ const tokens=code.trim().split(/ +/).filter(Boolean).map(x=>x.split(st.opt.aux)[0]);
  const valid=tokens.length===chars.length&&tokens.every(validSyllable),readings=[];
  for(let i=0;i<chars.length;i++){
   const ch=chars[i];if(!isPolyphonicChar(ch))continue;
@@ -768,7 +768,7 @@ function analyzeMixedCode(word,code,opt,tokenDelimiter=null){
    var at=0;while(at<=code.length){var end=code.indexOf(tokenDelimiter,at);if(end<0)end=code.length;if(end>at){var text=code.slice(at,end);matches.push({text:text,base:opt.aux?text.split(opt.aux)[0]:text,start:at,end:end})}if(end===code.length)break;at=end+tokenDelimiter.length}
   }
  }else{
-  var re=/[^\s'’]+/g;while((m=re.exec(code))!==null)matches.push({text:m[0],base:opt.aux?m[0].split(opt.aux)[0]:m[0],start:m.index,end:m.index+m[0].length});
+  var re=/[^ ]+/g;while((m=re.exec(code))!==null)matches.push({text:m[0],base:opt.aux?m[0].split(opt.aux)[0]:m[0],start:m.index,end:m.index+m[0].length});
  }
  if(!matches.length||units.length>256||matches.length>256)return null;
  var memo=new Map();

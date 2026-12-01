@@ -823,6 +823,7 @@ class MainViewModel(
         val options = processOptions(_state.value)
         autoExportPayload = null
         val processedIds = mutableListOf<String>()
+        lastRunFileIds.clear()
         val failures = linkedMapOf<String, String>()
         var automaticExportId: String? = null
 
@@ -832,6 +833,8 @@ class MainViewModel(
                 estimatedSeconds = 0,
                 processingFile = null,
                 progress = 0f,
+                hasResult = false,
+                result = emptyProcessResult(),
                 autoExportPending = false,
             )
         }
@@ -918,8 +921,12 @@ class MainViewModel(
                     // No suspension between checking eligibility and publishing metadata.
                     outputsByFile[item.fileId] = durableOutputs
                     resultsByFile[item.fileId] = result
-                    lastRunFileIds = resultsByFile.keys.toMutableList()
-                    val partial = mergeResults(resultsByFile.values.toList(), outputsByFile.values.flatten())
+                    processedIds.add(item.fileId)
+                    lastRunFileIds = processedIds.toMutableList()
+                    val partial = mergeResults(
+                        processedIds.mapNotNull { resultsByFile[it] },
+                        processedIds.flatMap { outputsByFile[it].orEmpty() },
+                    )
                     _state.update { current ->
                         current.copy(
                             files = current.files.map {
@@ -934,7 +941,6 @@ class MainViewModel(
                         )
                     }
                     committedOutput = true
-                    processedIds.add(item.fileId)
                     if (item.autoCandidate && durableOutputs.size == 1 && result.ambiguousCount == 0) {
                         automaticExportId = item.fileId
                     }
@@ -983,7 +989,10 @@ class MainViewModel(
             val liveProcessedIds = processedIds.filter { it in resultsByFile }
             val liveFailures = failures.filterKeys(::isTrackedFile)
             if (liveProcessedIds.isNotEmpty()) {
-                val merged = mergeResults(resultsByFile.values.toList(), outputsByFile.values.flatten())
+                val merged = mergeResults(
+                    liveProcessedIds.mapNotNull { resultsByFile[it] },
+                    liveProcessedIds.flatMap { outputsByFile[it].orEmpty() },
+                )
                 val exportId = automaticExportId?.takeIf { it == liveProcessedIds.singleOrNull() && liveFailures.isEmpty() }
                 val exportOutput = exportId?.let { outputsByFile[it]?.singleOrNull() }
                 if (exportOutput != null) {
