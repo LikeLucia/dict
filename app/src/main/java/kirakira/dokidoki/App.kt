@@ -463,7 +463,6 @@ fun DictApp(viewModel: MainViewModel) {
                                                         } else {
                                                             ThemeSettingsScreen(
                                                                 state = state,
-                                                                bottomPadding = bottomPadding,
                                                                         onBack = { themeSettingsOpen = false },
                                                                 onSelectTheme = viewModel::setThemeMode,
                                                                 onToggleBlur = viewModel::setBlurBars,
