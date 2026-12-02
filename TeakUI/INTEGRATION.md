@@ -6,5 +6,6 @@
 
 - `build.gradle.kts`：将 bdFun 的 version catalog 别名替换为本工程可解析的显式依赖坐标；Miuix 从 0.9.5-rc01 对齐到本工程固定的 0.9.5-rc03。
 - `src/main/kotlin/com/aritxonly/teak/common/chrome/TeakGlassBackButton.kt`、`src/main/kotlin/com/aritxonly/teak/common/modal/TeakActionSheet.kt`：旧版 `MiuixIcons.ChevronBackward` / `MiuixIcons.Close`（Miuix rc01 extended icons）改为 Miuix 0.9.5-rc03 的 `MiuixIcons.Symbol` API；图标仍由 Miuix 绘制，未新增自绘。
+- `src/main/kotlin/com/aritxonly/teak/common/navigation/TeakMorphMenu.kt`：Miuix 0.9.5-rc03 的 `GlassTransformPopup` 不再接受 `onExitFinished` / `fadeShadowOnDismiss` 参数，因此删除这两个传参；退场卸载仍由 `TeakMorphMenuRegistry` 原有的延时逻辑控制。该组件不在词库多选操作条链路上。
 
 其余源码未改动。完整来源与第三方许可见 `docs/PROVENANCE.md`、`docs/CREDITS.md` 和 `LICENSE`。
