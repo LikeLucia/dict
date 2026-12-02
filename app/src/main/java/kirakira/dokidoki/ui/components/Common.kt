@@ -584,7 +584,7 @@ fun DropdownOverlay(
             alphaAnim.animateTo(0f, ListPopupDefaults.AlphaExitAnimationSpec)
             fractionAnim.snapTo(0f)
             dimAnim.snapTo(0f)
-            currentOnDismissFinished.value?.invoke()
+            currentOnDismissFinished?.invoke()
         }
     }
 
