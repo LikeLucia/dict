@@ -403,10 +403,11 @@ function finishSpecialFields(fields,fmt){
  const weight=String(fmt.weight||'').trim();
  if(weight&&/^[1-9]\d*$/.test(weight)){
   let at=2;while(at===Number(fmt.wordColumn)-1||at===Number(fmt.codeColumn)-1)at++;
-  while(fields.length<=at)fields.push('');
-  const existing=fields[at].trim();
-  if(existing==='')fields[at]=weight;
-  else if(!/^\d+(?:\.\d+)?(?:\s+#.*)?$/.test(existing))fields.push(weight);
+  // A configured weight must not create a value (or a new empty column) when the row has none.
+  if(at<fields.length){
+   const existing=fields[at].trim();
+   if(existing!==''&&!/^\d+(?:\.\d+)?(?:\s+#.*)?$/.test(existing))fields.push(weight);
+  }
  }
  return fields.join(String.fromCharCode(9));
 }
