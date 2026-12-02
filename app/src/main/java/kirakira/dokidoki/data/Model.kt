@@ -284,8 +284,8 @@ fun demoProcessResult(outputName: String = "万象.dict.yaml"): ProcessResult = 
 data class DictUiState(
     val selectedTab: Int = 0,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    /** 是否启用玻璃材质（顶栏与分类轨道）。Android 13 以下无效。 */
-    val blurBars: Boolean = false,
+    /** 是否启用玻璃材质（顶栏、分类轨道与批量操作条）。默认开启。 */
+    val blurBars: Boolean = true,
     val processMode: ProcessMode = ProcessMode.PINYIN_AND_AUX,
     val specialProfiles: List<SpecialDictionaryFormat> = emptyList(),
     val auxType: AuxType = AuxType.KIRAKIRA,

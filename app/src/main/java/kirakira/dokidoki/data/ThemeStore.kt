@@ -34,8 +34,8 @@ data class SavedSettings(
     val exportDirectoryName: String = "Download",
     val exportConflictMode: ExportConflictMode = ExportConflictMode.RENAME,
     val multiFileExportMode: MultiFileExportMode = MultiFileExportMode.ASK,
-    /** 顶栏/轨道是否走玻璃材质。默认关闭，与 c001apk 的 blurBars 默认值一致。 */
-    val blurBars: Boolean = false,
+    /** 顶栏/轨道是否走玻璃材质。默认开启，与 bdFun 的 blur 默认值一致。 */
+    val blurBars: Boolean = true,
     val specialProfiles: List<SpecialDictionaryFormat> = emptyList(),
 )
 
@@ -119,7 +119,7 @@ class ThemeStore(private val context: Context) {
             ?: ExportConflictMode.RENAME,
         multiFileExportMode = MultiFileExportMode.entries.firstOrNull { it.name == this[multiFileExportModeKey] }
             ?: MultiFileExportMode.ASK,
-        blurBars = this[blurBarsKey] ?: false,
+        blurBars = this[blurBarsKey] ?: true,
         specialProfiles = decodeSpecialFormats(this[specialProfilesKey]),
     )
 
