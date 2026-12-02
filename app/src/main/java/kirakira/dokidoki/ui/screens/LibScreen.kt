@@ -101,10 +101,6 @@ fun LibScreen(
     onEnterSelection: (String) -> Unit,
     onToggleSelection: (String) -> Unit,
     onSelectAll: () -> Unit,
-    onBatchExport: () -> Unit,
-    onDeleteSelection: () -> Unit,
-    onClearSelection: () -> Unit,
-    onClearFileSelection: () -> Unit,
     onFocusHandled: () -> Unit,
     onSortDescending: (Boolean) -> Unit,
     onOpenSortMenu: (Rect) -> Unit,
@@ -259,7 +255,7 @@ fun LibScreen(
             // 正文延伸到顶栏下方：顶栏高度用内容内边距让开，滚动内容仍从玻璃下面经过。
             contentPadding = PaddingValues(
                 top = padding.calculateTopPadding(),
-                bottom = if (state.selectionMode) maxOf(bottomPadding, 112.dp) else bottomPadding,
+                bottom = bottomPadding,
             ),
         ) {
             item(key = "controls") {
@@ -306,15 +302,6 @@ fun LibScreen(
             item(key = "bottom-gap") { Spacer(Modifier.height(PageBottomSpacing)) }
         }
     }
-    LibraryBatchActionBar(
-        state = state,
-        allSelected = allSelected,
-        onSelectAll = onSelectAll,
-        onClearFileSelection = onClearFileSelection,
-        onBatchExport = onBatchExport,
-        onDeleteSelection = onDeleteSelection,
-        onClearSelection = onClearSelection,
-    )
     }
 }
 
@@ -446,9 +433,8 @@ private fun FilterChips(
  * 导出仅调用原有回调，选中状态由导出成功后的 ViewModel 流程处理。
  */
 @Composable
-private fun LibraryBatchActionBar(
+internal fun LibraryBatchActionBar(
     state: DictUiState,
-    allSelected: Boolean,
     onSelectAll: () -> Unit,
     onClearFileSelection: () -> Unit,
     onBatchExport: () -> Unit,
@@ -456,6 +442,8 @@ private fun LibraryBatchActionBar(
     onClearSelection: () -> Unit,
 ) {
     val p = DictTheme.palette
+    val selectableIds = state.files.mapNotNull { it.id }
+    val allSelected = selectableIds.isNotEmpty() && state.selectedFileIds.containsAll(selectableIds)
     val canExport = state.files.any { it.id in state.selectedFileIds && it.hasOutput }
     val normalColors = ButtonDefaults.textButtonColors(
         color = Color.Transparent,
@@ -476,7 +464,7 @@ private fun LibraryBatchActionBar(
         disabledTextColor = p.text3.copy(alpha = 0.45f),
     )
     Box(
-        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
         contentAlignment = Alignment.BottomEnd,
     ) {
         AnimatedVisibility(

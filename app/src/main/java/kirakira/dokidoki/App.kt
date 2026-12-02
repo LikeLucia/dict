@@ -78,6 +78,7 @@ import kirakira.dokidoki.ui.screens.AboutScreen
 import kirakira.dokidoki.ui.screens.AmbiguityDetailScreen
 import kirakira.dokidoki.ui.screens.HomeScreen
 import kirakira.dokidoki.ui.screens.LibScreen
+import kirakira.dokidoki.ui.screens.LibraryBatchActionBar
 import kirakira.dokidoki.ui.screens.ReportScreen
 import kirakira.dokidoki.ui.screens.SourceLicenseScreen
 import kirakira.dokidoki.ui.screens.SettingsScreen
@@ -298,8 +299,19 @@ fun DictApp(viewModel: MainViewModel) {
                                         Scaffold(
                                             modifier = Modifier.fillMaxSize(),
                                             bottomBar = {
-                                                // 词库页长按进入多选后隐藏整条底栏，把空间让给文件列表。
-                                                if (state.selectedTab != 1 || !state.selectionMode) {
+                                                if (state.selectedTab == 1 && state.selectionMode) {
+                                                    // Pager 外的底栏使用视口玻璃采样层，避免采到工具栏自身。
+                                                    LibraryBatchActionBar(
+                                                        state = state,
+                                                        onSelectAll = viewModel::selectAllFiles,
+                                                        onClearFileSelection = viewModel::clearFileSelection,
+                                                        onBatchExport = doBatchExport,
+                                                        onDeleteSelection = {
+                                                            if (state.selectedFileIds.isNotEmpty()) showDeleteConfirm = true
+                                                        },
+                                                        onClearSelection = viewModel::clearSelection,
+                                                    )
+                                                } else {
                                                     BottomArea(
                                                         state = state,
                                                         onSelectTab = viewModel::selectTab,
@@ -328,12 +340,6 @@ fun DictApp(viewModel: MainViewModel) {
                                                         onEnterSelection = viewModel::enterSelection,
                                                         onToggleSelection = viewModel::toggleSelection,
                                                         onSelectAll = viewModel::selectAllFiles,
-                                                        onBatchExport = doBatchExport,
-                                                        onDeleteSelection = {
-                                                            if (state.selectedFileIds.isNotEmpty()) showDeleteConfirm = true
-                                                        },
-                                                        onClearSelection = viewModel::clearSelection,
-                                                        onClearFileSelection = viewModel::clearFileSelection,
                                                         onFocusHandled = viewModel::clearLibraryFocus,
                                                         onSortDescending = viewModel::setSortDescending,
                                                         onOpenSortMenu = { anchor ->
