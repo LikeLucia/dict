@@ -314,6 +314,7 @@ internal object OutputLinePatcher {
     private fun normalizeFlypyLiteral(text: String): String = text
         // 与引擎 __flypyLiteral 使用同一空白集合，且只转换 ASCII 大写字母。
         .replace(Regex("[\\t-\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"), "")
+        .map { if (it in '０'..'９') (it.code - 0xFEE0).toChar() else it }.joinToString("")
         .replace(Regex("[^A-Za-z0-9]"), "")
         .map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
 

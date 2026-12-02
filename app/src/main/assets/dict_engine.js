@@ -130,7 +130,7 @@ function __flypyCodes(character){
 
 // 新生成的小鹤编码只保留汉字编码及 ASCII 字母/数字；已有编码不改写。
 function __flypyLiteral(text){
- return String(text).replace(/[\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g,'').replace(/[^A-Za-z0-9]/g,'').replace(/[A-Z]/g,ch=>ch.toLowerCase());
+ return String(text).replace(/[\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g,'').replace(/[０-９]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0xFEE0)).replace(/[^A-Za-z0-9]/g,'').replace(/[A-Z]/g,ch=>ch.toLowerCase());
 }
 // 返回 match / mismatch / ambiguous / unsupported；后两种不能当作未匹配而回退改写。
 function __alignFlypyCode(word,code){
@@ -393,7 +393,7 @@ function generateMixedCode(word,st,addAux,tokenSeparator=" "){
    if(addAux){if(!o.table.has(u.text)||!validAux(o.table.get(u.text))){st.missing.add(u.text);return null}part+=o.aux+o.table.get(u.text)}
    parts.push(part);
   }else{
-   const literal=u.text.replace(/[A-Z]/g,ch=>ch.toLowerCase());
+   const literal=u.text.replace(/[０-９]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0xFEE0)).replace(/[A-Z]/g,ch=>ch.toLowerCase());
    if(literal)parts.push(literal);
   }
  }
@@ -846,7 +846,7 @@ function isMixedWord(word){
  if(!foreign)return false;
  return a.some(isHan);
 }
-function isPinyinLiteralChar(c){return /^[A-Za-z0-9]$/.test(c);}
+function isPinyinLiteralChar(c){return /^[A-Za-z0-9０-９]$/.test(c);}
 function isValidWord(word){var a=Array.from(word);return a.length>0&&a.some(isHan)&&a.some(function(c){return isHan(c)||isPinyinLiteralChar(c)});}
 // 把词条切成“汉字单字”和“非汉字连续段（数字单独成段）”。
 function segmentWord(word){
@@ -861,13 +861,13 @@ function segmentWord(word){
  flush();return units;
 }
 function normalizeLiteral(s){
- var t=String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ü/g,'v');
+ var t=String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[０-９]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0xFEE0)).toLowerCase().replace(/ü/g,'v');
  return t.replace(/[^a-z0-9]/g,'');
 }
 // 生成/匹配时只保留汉字、ASCII 英文字母和 ASCII 数字；其他词语字符跳过。
 function segmentPinyinWord(word){
  var units=[],buf='';
- function flush(){if(buf){units.push({text:buf,han:false,digit:/^[0-9]+$/.test(buf)});buf=''}}
+ function flush(){if(buf){units.push({text:buf,han:false,digit:/^[0-9０-９]+$/.test(buf)});buf=''}}
  for(var i=0;i<word.length;){
   var cp=word.codePointAt(i),ch=String.fromCodePoint(cp);i+=ch.length;
   if(isHan(ch)){flush();units.push({text:ch,han:true,digit:false});}
