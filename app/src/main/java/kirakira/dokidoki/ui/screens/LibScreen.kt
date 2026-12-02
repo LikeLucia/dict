@@ -67,32 +67,25 @@ import kirakira.dokidoki.ui.components.DropdownAnchor
 import kirakira.dokidoki.ui.components.captureDropdownAnchor
 import kirakira.dokidoki.ui.components.DictScaffoldPage
 import kirakira.dokidoki.ui.components.GlassScrollableSegmentedTabRow
+import kirakira.dokidoki.ui.components.LocalBottomBarBackdrop
 import kirakira.dokidoki.ui.components.PageBottomSpacing
-import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.components.StatusBadge
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.theme.DictTheme
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.DropdownEntry
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.icon.symbol.File
-import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
 import top.yukonga.miuix.kmp.symbol.toImageVector
-import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
-import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
-import top.yukonga.miuix.kmp.glass.glassPopupAnchor
-import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
-import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -119,11 +112,6 @@ fun LibScreen(
     bottomPadding: Dp = 190.dp,
 ) {
     val p = DictTheme.palette
-    val selectionMenuAnchor = rememberGlassPopupAnchor()
-    var selectionMenuOpen by remember { mutableStateOf(false) }
-    // 菜单条目只在展开时生成一次：全选/取消全选触发状态变化后，收起动画继续绘制旧文案，
-    // 下次重新展开时才按最新选择状态刷新。
-    var selectionMenuEntries by remember { mutableStateOf(emptyList<DropdownEntry>()) }
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
     // 只读取当前仍在管理列表、且辅助码分隔符为空的配置；不改动文件的处理快照。
@@ -176,8 +164,6 @@ fun LibScreen(
             query = ""
             focusManager.clearFocus()
             keyboard?.hide()
-        } else {
-            selectionMenuOpen = false
         }
     }
     val orderedFiles = remember(state.files, state.sortMode) {
@@ -226,47 +212,16 @@ fun LibScreen(
     }
     val selectableIds = state.files.mapNotNull { it.id }
     val allSelected = selectableIds.isNotEmpty() && state.selectedFileIds.containsAll(selectableIds)
-    fun buildSelectionMenuEntries(): List<DropdownEntry> = listOf(
-        DropdownEntry(
-            items = listOf(
-                DropdownItem(
-                    text = if (allSelected) "取消全选" else "全选",
-                    enabled = state.files.isNotEmpty(),
-                    onClick = if (allSelected) onClearFileSelection else onSelectAll,
-                ),
-                DropdownItem(text = "导出", enabled = state.files.any { it.id in state.selectedFileIds && it.hasOutput }, onClick = onBatchExport),
-                DropdownItem(text = "删除", enabled = state.selectedFileIds.isNotEmpty(), onClick = onDeleteSelection),
-            ),
-        ),
-    )
     Box(modifier = modifier.fillMaxSize()) {
     DictScaffoldPage(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             DictTopBar(
-                title = if (state.selectionMode) "已选 ${state.selectedFileIds.size} 项" else "词库",
+                title = if (state.selectionMode) "选择词库" else "词库",
                 badge = if (state.selectionMode) null else "${state.files.size} 个",
                 searchActive = searchVisible,
                 onSearchClick = if (state.selectionMode) null else ({ toggleSearch() }),
-                trailingAction = if (state.selectionMode) {
-                    {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SelectionCancelButton(onClick = onClearSelection)
-                            SelectionMenuButton(
-                                anchor = selectionMenuAnchor,
-                                onClick = {
-                                    if (!selectionMenuOpen) {
-                                        selectionMenuEntries = buildSelectionMenuEntries()
-                                    }
-                                    selectionMenuOpen = !selectionMenuOpen
-                                },
-                            )
-                        }
-                    }
-                } else null,
+                trailingAction = null,
                 // 搜索框与分类标签同处顶栏的 bottomContent 槽位：
                 // 展开搜索时搜索框紧贴标题下方，分类标签顺延到它下面，两者位置互换。
                 bottomContent = {
@@ -304,7 +259,7 @@ fun LibScreen(
             // 正文延伸到顶栏下方：顶栏高度用内容内边距让开，滚动内容仍从玻璃下面经过。
             contentPadding = PaddingValues(
                 top = padding.calculateTopPadding(),
-                bottom = bottomPadding,
+                bottom = if (state.selectionMode) maxOf(bottomPadding, 112.dp) else bottomPadding,
             ),
         ) {
             item(key = "controls") {
@@ -351,20 +306,14 @@ fun LibScreen(
             item(key = "bottom-gap") { Spacer(Modifier.height(PageBottomSpacing)) }
         }
     }
-    GlassIconDropdownMenu(
-        show = selectionMenuOpen && state.selectionMode,
-        onDismissRequest = { selectionMenuOpen = false },
-        anchor = selectionMenuAnchor,
-        anchorContent = {
-            Icon(
-                MiuixIcons.Symbol.More.toImageVector(),
-                contentDescription = null,
-                modifier = Modifier.size(28.dp),
-                tint = p.text2,
-            )
-        },
-        entries = selectionMenuEntries,
-        backdrop = LocalBarBackdrop.current?.rawBackdrop,
+    LibraryBatchActionBar(
+        state = state,
+        allSelected = allSelected,
+        onSelectAll = onSelectAll,
+        onClearFileSelection = onClearFileSelection,
+        onBatchExport = onBatchExport,
+        onDeleteSelection = onDeleteSelection,
+        onClearSelection = onClearSelection,
     )
     }
 }
@@ -492,41 +441,110 @@ private fun FilterChips(
     )
 }
 
-/** 多选模式右上角取消按钮：与顶栏放大镜使用同一套 GlassIconButton 外观。 */
+/**
+ * Miuix 官方玻璃悬浮工具栏承载批量操作；操作项也使用 Miuix TextButton，页面不自绘背景或按钮。
+ * 导出仅调用原有回调，选中状态由导出成功后的 ViewModel 流程处理。
+ */
 @Composable
-private fun SelectionCancelButton(onClick: () -> Unit) {
-    val p = DictTheme.palette
-    GlassIconButton(
-        onClick = onClick,
-        size = 44.dp,
-    ) {
-        Icon(
-            MiuixIcons.Symbol.Close1.toImageVector(),
-            contentDescription = "取消选择",
-            modifier = Modifier.size(28.dp),
-            tint = p.text2,
-        )
-    }
-}
-
-/** 多选模式右上角菜单：全选/取消全选、导出、删除。 */
-@Composable
-private fun SelectionMenuButton(
-    anchor: GlassPopupAnchor,
-    onClick: () -> Unit,
+private fun LibraryBatchActionBar(
+    state: DictUiState,
+    allSelected: Boolean,
+    onSelectAll: () -> Unit,
+    onClearFileSelection: () -> Unit,
+    onBatchExport: () -> Unit,
+    onDeleteSelection: () -> Unit,
+    onClearSelection: () -> Unit,
 ) {
     val p = DictTheme.palette
-    GlassIconButton(
-        onClick = onClick,
-        modifier = Modifier.glassPopupAnchor(anchor, cornerRadius = 22.dp, floating = true),
-        size = 44.dp,
+    val canExport = state.files.any { it.id in state.selectedFileIds && it.hasOutput }
+    val normalColors = ButtonDefaults.textButtonColors(
+        color = Color.Transparent,
+        disabledColor = Color.Transparent,
+        textColor = p.text2,
+        disabledTextColor = p.text3.copy(alpha = 0.45f),
+    )
+    val exportColors = ButtonDefaults.textButtonColors(
+        color = Color.Transparent,
+        disabledColor = Color.Transparent,
+        textColor = p.accent,
+        disabledTextColor = p.text3.copy(alpha = 0.45f),
+    )
+    val deleteColors = ButtonDefaults.textButtonColors(
+        color = Color.Transparent,
+        disabledColor = Color.Transparent,
+        textColor = Color(0xFFE5484D),
+        disabledTextColor = p.text3.copy(alpha = 0.45f),
+    )
+    Box(
+        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+        contentAlignment = Alignment.BottomEnd,
     ) {
-        Icon(
-            MiuixIcons.Symbol.More.toImageVector(),
-            contentDescription = "选择菜单",
-            modifier = Modifier.size(28.dp).glassPopupAnchorContent(anchor),
-            tint = p.text2,
-        )
+        AnimatedVisibility(
+            visible = state.selectionMode,
+            modifier = Modifier.padding(end = 16.dp, bottom = 14.dp),
+            enter = fadeIn(tween(160)) + expandVertically(
+                animationSpec = tween(200),
+                expandFrom = Alignment.Bottom,
+            ),
+            exit = fadeOut(tween(120)) + shrinkVertically(
+                animationSpec = tween(160),
+                shrinkTowards = Alignment.Bottom,
+            ),
+        ) {
+            GlassFloatingToolbar(
+                backdrop = LocalBottomBarBackdrop.current?.rawBackdrop,
+                outSidePadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "已选 ${state.selectedFileIds.size}",
+                        fontSize = 11.sp,
+                        color = p.text2,
+                        modifier = Modifier.padding(start = 4.dp, end = 2.dp),
+                    )
+                    TextButton(
+                        text = if (allSelected) "取消全选" else "全选",
+                        onClick = { if (allSelected) onClearFileSelection() else onSelectAll() },
+                        enabled = state.selectionMode && state.files.any { it.id != null },
+                        minWidth = 0.dp,
+                        minHeight = 40.dp,
+                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        colors = normalColors,
+                    )
+                    TextButton(
+                        text = "导出",
+                        onClick = onBatchExport,
+                        enabled = state.selectionMode && canExport,
+                        minWidth = 0.dp,
+                        minHeight = 40.dp,
+                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        colors = exportColors,
+                    )
+                    TextButton(
+                        text = "删除",
+                        onClick = onDeleteSelection,
+                        enabled = state.selectionMode && state.selectedFileIds.isNotEmpty(),
+                        minWidth = 0.dp,
+                        minHeight = 40.dp,
+                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        colors = deleteColors,
+                    )
+                    TextButton(
+                        text = "取消",
+                        onClick = onClearSelection,
+                        enabled = state.selectionMode,
+                        minWidth = 0.dp,
+                        minHeight = 40.dp,
+                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        colors = normalColors,
+                    )
+                }
+            }
+        }
     }
 }
 
