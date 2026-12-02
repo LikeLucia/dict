@@ -54,7 +54,7 @@ class MainViewModel(
     private data class QueueItem(
         val fileId: String,
         val autoCandidate: Boolean,
-        /** 特殊任务固定使用入队时的格式；普通任务仍沿用整轮 legacy options。 */
+        /** 特殊任务固定使用入队时的格式；删除配置时，尚未开始的队列项改用普通处理。 */
         val specialFormat: SpecialDictionaryFormat? = null,
     )
     private val processingQueue = ArrayDeque<QueueItem>()
@@ -541,8 +541,29 @@ class MainViewModel(
 
     fun removeSpecialFormat(id: String) {
         val updated = _state.value.specialProfiles.filterNot { it.id == id }
-        _state.update { it.copy(specialProfiles = updated, message = "已删除特殊格式") }
-        viewModelScope.launch { themeStore.setSpecialProfiles(updated) }
+        val queuedItems = processingQueue.map { item ->
+            if (item.specialFormat?.id == id) item.copy(specialFormat = null) else item
+        }
+        processingQueue.clear()
+        processingQueue.addAll(queuedItems)
+        _state.update { current ->
+            current.copy(
+                specialProfiles = updated,
+                files = current.files.map { file ->
+                    if (file.id != activeFileId && !file.hasOutput && file.specialFormat?.id == id) {
+                        file.copy(specialFormat = null)
+                    } else {
+                        file
+                    }
+                },
+                message = "已删除特殊格式；未处理和排队文件将使用常规格式",
+            )
+        }
+        syncQueueState()
+        viewModelScope.launch {
+            themeStore.setSpecialProfiles(updated)
+            persistSession()
+        }
     }
 
     fun setSortMode(mode: FileSortMode) {
@@ -697,7 +718,13 @@ class MainViewModel(
                     return@launch
                 }
                 imported.forEach { inputFiles[it.input.id] = it.input }
-                val files = imported.map { it.file }
+                // Drop a format removed while import I/O was in flight.
+                val currentFormatIds = _state.value.specialProfiles.mapTo(mutableSetOf()) { it.id }
+                val files = imported.map { importedFile ->
+                    importedFile.file.copy(
+                        specialFormat = importedFile.file.specialFormat?.takeIf { it.id in currentFormatIds },
+                    )
+                }
                 publishedIds = files.mapNotNull { it.id }.toSet()
                 _state.update { current ->
                     current.copy(
@@ -778,8 +805,10 @@ class MainViewModel(
         val queued = processingQueue.mapTo(mutableSetOf(activeFileId)) { it.fileId }
         val eligible = ids.filter { id -> id in inputFiles && queued.add(id) }
         if (eligible.isEmpty()) return
+        val currentFormatIds = _state.value.specialProfiles.mapTo(mutableSetOf()) { it.id }
         eligible.forEach { id ->
             val formatSnapshot = _state.value.files.firstOrNull { it.id == id }?.specialFormat
+                ?.takeIf { it.id in currentFormatIds }
             processingQueue.addLast(QueueItem(id, autoCandidate, formatSnapshot))
         }
         if (showQueueBlock) queueDisplayEnabled = true
@@ -1012,8 +1041,14 @@ class MainViewModel(
                         resultsByFile.remove(item.fileId)
                         lastRunFileIds.remove(item.fileId)
                         updateFile(item.fileId) {
-                            it.copy(status = FileStatus.FAILED, hasOutput = false,
-                                meta = formatSize(it.sizeBytes) + " · " + (e.message ?: "处理失败"))
+                            it.copy(
+                                status = FileStatus.FAILED,
+                                hasOutput = false,
+                                specialFormat = it.specialFormat?.takeIf { format ->
+                                    _state.value.specialProfiles.any { profile -> profile.id == format.id }
+                                },
+                                meta = formatSize(it.sizeBytes) + " · " + (e.message ?: "处理失败"),
+                            )
                         }
                         persistSession()
                     }

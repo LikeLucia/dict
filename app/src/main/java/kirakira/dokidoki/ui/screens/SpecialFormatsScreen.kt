@@ -88,7 +88,7 @@ fun SpecialFormatsScreen(
         OverlayDialog(
             show = true,
             title = "删除自定义格式",
-            summary = "确定删除“${format.name}”？已导入文件的格式快照不受影响。",
+            summary = "删除后，未开始处理和排队中的关联文件将按常规格式处理；已完成文件保留格式快照，当前处理中的任务继续使用原配置。",
             onDismissRequest = { deleteTarget = null },
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

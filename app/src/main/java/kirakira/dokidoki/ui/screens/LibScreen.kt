@@ -77,6 +77,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
@@ -85,7 +86,8 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
@@ -111,7 +113,6 @@ fun LibScreen(
     val p = DictTheme.palette
     val sortMenuAnchor = rememberGlassPopupAnchor()
     var sortMenuOpen by remember { mutableStateOf(false) }
-    val sortMenuLabel = state.sortMode.label + if (state.sortDescending) " ↓" else " ↑"
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
     // 只读取当前仍在管理列表、且辅助码分隔符为空的配置；不改动文件的处理快照。
@@ -160,6 +161,7 @@ fun LibScreen(
     }
     LaunchedEffect(state.selectionMode) {
         if (state.selectionMode) {
+            sortMenuOpen = false
             searchVisible = false
             query = ""
             focusManager.clearFocus()
@@ -221,7 +223,20 @@ fun LibScreen(
                 badge = if (state.selectionMode) null else "${state.files.size} 个",
                 searchActive = searchVisible,
                 onSearchClick = if (state.selectionMode) null else ({ toggleSearch() }),
-                trailingAction = null,
+                trailingAction = if (state.selectionMode) null else ({
+                    GlassIconButton(
+                        onClick = { sortMenuOpen = true },
+                        modifier = Modifier.glassPopupAnchor(sortMenuAnchor, cornerRadius = 12.dp),
+                        size = 44.dp,
+                    ) {
+                        Icon(
+                            MiuixIcons.Symbol.More.toImageVector(weight = SymbolWeights.Regular),
+                            contentDescription = "排序",
+                            modifier = Modifier.size(28.dp),
+                            tint = p.text,
+                        )
+                    }
+                }),
                 // 搜索框与分类标签同处顶栏的 bottomContent 槽位：
                 // 展开搜索时搜索框紧贴标题下方，分类标签顺延到它下面，两者位置互换。
                 bottomContent = {
@@ -262,13 +277,7 @@ fun LibScreen(
                 bottom = bottomPadding,
             ),
         ) {
-            item(key = "controls") {
-                SortHeader(
-                    label = state.sortMode.label + if (state.sortDescending) " ↓" else " ↑",
-                    anchor = sortMenuAnchor,
-                    onOpen = { sortMenuOpen = true },
-                )
-            }
+            item(key = "controls") { SortHeader() }
             if (visibleFiles.isEmpty()) {
                 item(key = "empty") { EmptyLibraryCard() }
             } else {
@@ -316,7 +325,14 @@ fun LibScreen(
                 show = sortMenuOpen,
                 onDismissRequest = { sortMenuOpen = false },
                 anchor = sortMenuAnchor,
-                anchorContent = { SortAnchorContent(sortMenuLabel, p.accent) },
+                anchorContent = {
+                    Icon(
+                        MiuixIcons.Symbol.More.toImageVector(weight = SymbolWeights.Regular),
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp),
+                        tint = p.accent,
+                    )
+                },
                 entries = listOf(
                     DropdownEntry(items = listOf(
                         DropdownItem(text = "正序", selected = !state.sortDescending, onClick = { onSortDescending(false) }),
@@ -335,11 +351,7 @@ fun LibScreen(
     }
 }
 @Composable
-private fun SortHeader(
-    label: String,
-    anchor: GlassPopupAnchor,
-    onOpen: () -> Unit,
-) {
+private fun SortHeader() {
     val p = DictTheme.palette
     Row(
         modifier = Modifier
@@ -348,45 +360,6 @@ private fun SortHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("全部词库", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = p.text2)
-        Spacer(Modifier.weight(1f))
-        // 按下灰遮罩圆角 8dp。
-        val sortInteraction = remember { MutableInteractionSource() }
-        val sortPressed = sortInteraction.collectIsPressedAsState().value
-        val sortMask by animateColorAsState(
-            targetValue = if (sortPressed) p.text.copy(alpha = 0.10f) else Color.Transparent,
-            animationSpec = tween(durationMillis = 120),
-            label = "sort-mask",
-        )
-        Row(
-            modifier = Modifier
-                .glassPopupAnchor(anchor, cornerRadius = 8.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(sortMask)
-                .clickable(
-                    interactionSource = sortInteraction,
-                    indication = null,
-                ) { onOpen() }
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("排序：$label", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = p.accent)
-            Spacer(Modifier.width(3.dp))
-            Icon(
-                MiuixIcons.Symbol.Sort1.toImageVector(),
-                contentDescription = null,
-                modifier = Modifier.size(13.dp),
-                tint = p.accent,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SortAnchorContent(label: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("排序：$label", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = color)
-        Spacer(Modifier.width(3.dp))
-        Icon(MiuixIcons.Symbol.Sort1.toImageVector(), contentDescription = null, modifier = Modifier.size(13.dp), tint = color)
     }
 }
 
@@ -579,19 +552,19 @@ private fun LibRow(
             }
             if (!selectionMode) {
                 Spacer(Modifier.width(8.dp))
-                // 手动替换过多音字拼音的文件额外带一个标记，不覆盖原有处理状态。
-                if (file.polyphonicHandled) {
-                    PolyphonicBadge()
-                    Spacer(Modifier.width(6.dp))
-                }
-                // 特殊是额外标记，不覆盖多音字和原有处理状态。
                 if (special) {
+                    // 特殊标记独占状态徽标，不与处理状态或多音字标记叠加。
                     StatusBadge("特殊", highlighted = true)
-                    Spacer(Modifier.width(6.dp))
-                }
-                // 空文案的状态（如旧记录里的已导出）不渲染徽章。
-                if (file.status.label.isNotEmpty()) {
-                    StatusBadge(file.status.label, file.status.highlighted)
+                } else {
+                    // 手动替换过多音字拼音的文件额外带一个标记。
+                    if (file.polyphonicHandled) {
+                        PolyphonicBadge()
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    // 空文案的状态（如旧记录里的已导出）不渲染徽章。
+                    if (file.status.label.isNotEmpty()) {
+                        StatusBadge(file.status.label, file.status.highlighted)
+                    }
                 }
             }
         }

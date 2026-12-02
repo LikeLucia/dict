@@ -62,7 +62,7 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
+import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.CallOutMenu
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
@@ -528,22 +528,27 @@ fun DictBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifie
     val items = remember {
         listOf(
             GlassNavigationItem(MiuixIcons.Symbol.Desktop.toImageVector(), "首页"),
-            GlassNavigationItem(MiuixIcons.Symbol.BookCourseSchedule.toImageVector(weight = SymbolWeights.Regular), "词库"),
+            GlassNavigationItem(MiuixIcons.Symbol.Folder.toImageVector(weight = SymbolWeights.Regular), "词库"),
             GlassNavigationItem(MiuixIcons.Symbol.DigitalStatistics.toImageVector(), "详情"),
             GlassNavigationItem(MiuixIcons.Symbol.Settings.toImageVector(), "设置"),
         )
     }
-    // 按 Mishka 的 Glass 底栏参数：只传采样层和 24dp 横向留白，
-    // 高度、底部 inset、选中指示器等全部交给 GlassNavigationBar 默认逻辑，不自行绘制。
-    GlassNavigationBar(
-        items = items,
-        selectedIndex = selectedIndex,
-        onSelect = onSelect,
-        backdrop = LocalBottomBarBackdrop.current?.rawBackdrop,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-    )
+    // 宽度由图标/标签内容的最小内在宽度决定，并在可用宽度内居中；
+    // 系统安全区、胶囊高度、均分指示器与手势仍交给 Miuix 处理。
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassNavigationBar(
+            items = items,
+            selectedIndex = selectedIndex,
+            onSelect = onSelect,
+            backdrop = LocalBottomBarBackdrop.current?.rawBackdrop,
+            modifier = Modifier
+                .width(IntrinsicSize.Min)
+                .padding(horizontal = 24.dp),
+        )
+    }
 }
 
 /** Keep live layout coordinates; compute clipped root bounds only when opening the menu. */
