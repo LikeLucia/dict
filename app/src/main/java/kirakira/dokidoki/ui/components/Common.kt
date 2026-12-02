@@ -42,6 +42,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +60,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.popupClipReveal
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -73,6 +75,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kirakira.dokidoki.ui.theme.DictTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -533,17 +536,46 @@ fun DictBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifie
             GlassNavigationItem(MiuixIcons.Symbol.Settings.toImageVector(), "设置"),
         )
     }
-    // Use the bounded available width instead of intrinsic measurement: Miuix's
-    // custom navigation layout can report an unrepresentable intrinsic width on some devices.
-    GlassNavigationBar(
-        items = items,
-        selectedIndex = selectedIndex,
-        onSelect = onSelect,
-        backdrop = LocalBottomBarBackdrop.current?.rawBackdrop,
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val labelSize = with(density) {
+        if (fontScale >= 1.6f) {
+            GlassNavigationBarDefaults.LargeLabelSize.toSp()
+        } else {
+            GlassNavigationBarDefaults.LabelSize.toSp()
+        }
+    }
+    val labelStyle = MiuixTheme.textStyles.footnote2.copy(fontSize = labelSize)
+    val labelWidth = remember(items, labelStyle, measurer, density) {
+        with(density) {
+            items.maxOf { item ->
+                measurer.measure(item.label, labelStyle, maxLines = 1).size.width
+            }.toDp()
+        }
+    }
+    val itemWidth = maxOf(
+        72.dp,
+        labelWidth + (GlassNavigationBarDefaults.IndicatorOverhang + 8.dp) * 2,
+    )
+    val preferredWidth =
+        itemWidth * items.size + GlassNavigationBarDefaults.ContentPaddingHorizontal * 2
+
+    // Width formula adapted from KiritoXDone/c001apk OS4 capsule sizing (AGPL-3.0).
+    // This bar has no trailing search action; if added, reserve Height + ActionSpacing too.
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassNavigationBar(
+            items = items,
+            selectedIndex = selectedIndex,
+            onSelect = onSelect,
+            backdrop = LocalBottomBarBackdrop.current?.rawBackdrop,
+            modifier = Modifier.width(preferredWidth.coerceAtMost(maxWidth)),
+        )
+    }
 }
 
 /** Keep live layout coordinates; compute clipped root bounds only when opening the menu. */
