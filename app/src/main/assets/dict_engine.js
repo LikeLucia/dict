@@ -404,7 +404,9 @@ function finishSpecialFields(fields,fmt){
  if(weight&&/^[1-9]\d*$/.test(weight)){
   let at=2;while(at===Number(fmt.wordColumn)-1||at===Number(fmt.codeColumn)-1)at++;
   while(fields.length<=at)fields.push('');
-  if(fields[at]===''||/^\d+(?:\.\d+)?$/.test(fields[at]))fields[at]=weight;
+  const existing=fields[at].match(/^(\d+(?:\.\d+)?)(\s+#.*)?$/);
+  if(fields[at]==='')fields[at]=weight;
+  else if(existing)fields[at]=weight+(existing[2]||'');
   else fields.push(weight);
  }
  return fields.join(String.fromCharCode(9));
