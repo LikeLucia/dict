@@ -22,10 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -41,8 +41,7 @@ import kirakira.dokidoki.data.ProcessResult
 import kirakira.dokidoki.data.ambiguityGroups
 import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.DictTopBar
-import kirakira.dokidoki.ui.components.DropdownAnchor
-import kirakira.dokidoki.ui.components.captureDropdownAnchor
+import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.components.IconBubble
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
@@ -50,12 +49,19 @@ import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.ConvertFile
 import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
@@ -78,22 +84,57 @@ fun ReportScreen(
     sortMode: FileSortMode,
     sortDescending: Boolean,
     onOpenFile: (AmbiguousFileGroup) -> Unit,
-    onOpenSortMenu: (Rect) -> Unit,
+    onSortDescending: (Boolean) -> Unit,
+    onSortMode: (FileSortMode) -> Unit,
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 150.dp,
 ) {
-    FixedTopScrollPage(modifier = modifier, bottomPadding = bottomPadding, topBar = { DictTopBar("处理详情") }) {
-        SmallTitle("统计", modifier = Modifier.padding(start = 4.dp))
-        StatsGrid(result)
-        SmallTitle("报告详情", modifier = Modifier.padding(start = 4.dp))
-        PolyphonicCard(
-            result = result,
-            files = files,
-            sortMode = sortMode,
-            sortDescending = sortDescending,
-            onOpenFile = onOpenFile,
-            onOpenSortMenu = onOpenSortMenu,
+    val sortMenuAnchor = rememberGlassPopupAnchor()
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    val sortMenuLabel = sortMode.label + if (sortDescending) " ↓" else " ↑"
+    val backdrop = LocalBarBackdrop.current?.rawBackdrop
+    Box(modifier = modifier.fillMaxSize()) {
+            FixedTopScrollPage(modifier = Modifier.fillMaxSize(), bottomPadding = bottomPadding, topBar = { DictTopBar("处理详情") }) {
+            SmallTitle("统计", modifier = Modifier.padding(start = 4.dp))
+            StatsGrid(result)
+            SmallTitle("报告详情", modifier = Modifier.padding(start = 4.dp))
+            PolyphonicCard(
+                result = result,
+                files = files,
+                sortMode = sortMode,
+                sortDescending = sortDescending,
+                sortAnchor = sortMenuAnchor,
+                onOpenFile = onOpenFile,
+                onOpenSortMenu = { sortMenuOpen = true },
+            )
+        }
+        GlassIconDropdownMenu(
+            show = sortMenuOpen,
+            onDismissRequest = { sortMenuOpen = false },
+            anchor = sortMenuAnchor,
+            anchorContent = { ReportSortAnchorContent(sortMenuLabel, MiuixTheme.colorScheme.primary) },
+            entries = listOf(
+                DropdownEntry(items = listOf(
+                    DropdownItem(text = "正序", selected = !sortDescending, onClick = { onSortDescending(false) }),
+                    DropdownItem(text = "倒序", selected = sortDescending, onClick = { onSortDescending(true) }),
+                )),
+                DropdownEntry(items = FileSortMode.entries.map { mode ->
+                    DropdownItem(text = mode.label, selected = mode == sortMode, onClick = { onSortMode(mode) })
+                }),
+            ),
+            backdrop = backdrop,
+            sizing = GlassPopupSizing(minWidth = 196.dp, maxWidth = 196.dp, safeMargin = 12.dp),
+            horizontalAlignment = Alignment.End,
+            collapseOnSelection = true,
         )
+    }
+}
+@Composable
+private fun ReportSortAnchorContent(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = color)
+        Spacer(Modifier.width(3.dp))
+        Icon(MiuixIcons.Symbol.Sort1.toImageVector(), contentDescription = "排序", modifier = Modifier.size(12.dp), tint = color)
     }
 }
 
@@ -149,15 +190,15 @@ private fun PolyphonicCard(
     files: List<DictFile>,
     sortMode: FileSortMode,
     sortDescending: Boolean,
+    sortAnchor: GlassPopupAnchor,
     onOpenFile: (AmbiguousFileGroup) -> Unit,
-    onOpenSortMenu: (Rect) -> Unit,
+    onOpenSortMenu: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val searchFocusRequester = remember { FocusRequester() }
     var searchVisible by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val sortAnchor = remember { DropdownAnchor() }
     val entryCount = result.ambiguousCount
     val groups = remember(result) { result.ambiguityGroups() }
     val libraryTimes = remember(files) { files.mapNotNull { f -> f.id?.let { it to f.modifiedAt } }.toMap() }
@@ -231,10 +272,10 @@ private fun PolyphonicCard(
                             Spacer(Modifier.width(2.dp))
                             Row(
                                 modifier = Modifier
-                                    .captureDropdownAnchor(sortAnchor)
+                                    .glassPopupAnchor(sortAnchor, cornerRadius = 10.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable(interactionSource = null, indication = indication) {
-                                        onOpenSortMenu(sortAnchor.bounds())
+                                        onOpenSortMenu()
                                     }
                                     .padding(horizontal = 6.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,

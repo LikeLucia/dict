@@ -40,7 +40,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -63,8 +62,7 @@ import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.FileSortMode
 import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.DictTopBar
-import kirakira.dokidoki.ui.components.DropdownAnchor
-import kirakira.dokidoki.ui.components.captureDropdownAnchor
+import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.components.DictScaffoldPage
 import kirakira.dokidoki.ui.components.GlassScrollableSegmentedTabRow
 import kirakira.dokidoki.ui.components.PageBottomSpacing
@@ -73,10 +71,17 @@ import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.theme.DictTheme
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
@@ -99,11 +104,14 @@ fun LibScreen(
     onSelectAll: () -> Unit,
     onFocusHandled: () -> Unit,
     onSortDescending: (Boolean) -> Unit,
-    onOpenSortMenu: (Rect) -> Unit,
+    onSortMode: (FileSortMode) -> Unit,
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 190.dp,
 ) {
     val p = DictTheme.palette
+    val sortMenuAnchor = rememberGlassPopupAnchor()
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    val sortMenuLabel = state.sortMode.label + if (state.sortDescending) " ↓" else " ↑"
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
     // 只读取当前仍在管理列表、且辅助码分隔符为空的配置；不改动文件的处理快照。
@@ -257,7 +265,8 @@ fun LibScreen(
             item(key = "controls") {
                 SortHeader(
                     label = state.sortMode.label + if (state.sortDescending) " ↓" else " ↑",
-                    onOpen = onOpenSortMenu,
+                    anchor = sortMenuAnchor,
+                    onOpen = { sortMenuOpen = true },
                 )
             }
             if (visibleFiles.isEmpty()) {
@@ -298,16 +307,34 @@ fun LibScreen(
             item(key = "bottom-gap") { Spacer(Modifier.height(PageBottomSpacing)) }
         }
     }
+        GlassIconDropdownMenu(
+            show = sortMenuOpen,
+            onDismissRequest = { sortMenuOpen = false },
+            anchor = sortMenuAnchor,
+            anchorContent = { SortAnchorContent(sortMenuLabel, p.accent) },
+            entries = listOf(
+                DropdownEntry(items = listOf(
+                    DropdownItem(text = "正序", selected = !state.sortDescending, onClick = { onSortDescending(false) }),
+                    DropdownItem(text = "倒序", selected = state.sortDescending, onClick = { onSortDescending(true) }),
+                )),
+                DropdownEntry(items = FileSortMode.entries.map { mode ->
+                    DropdownItem(text = mode.label, selected = mode == state.sortMode, onClick = { onSortMode(mode) })
+                }),
+            ),
+            backdrop = LocalBarBackdrop.current?.rawBackdrop,
+            sizing = GlassPopupSizing(minWidth = 196.dp, maxWidth = 196.dp, safeMargin = 12.dp),
+            horizontalAlignment = Alignment.End,
+            collapseOnSelection = true,
+        )
     }
 }
-
 @Composable
 private fun SortHeader(
     label: String,
-    onOpen: (Rect) -> Unit,
+    anchor: GlassPopupAnchor,
+    onOpen: () -> Unit,
 ) {
     val p = DictTheme.palette
-    val anchor = remember { DropdownAnchor() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -326,13 +353,13 @@ private fun SortHeader(
         )
         Row(
             modifier = Modifier
-                .captureDropdownAnchor(anchor)
+                .glassPopupAnchor(anchor, cornerRadius = 8.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(sortMask)
                 .clickable(
                     interactionSource = sortInteraction,
                     indication = null,
-                ) { onOpen(anchor.bounds()) }
+                ) { onOpen() }
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -345,6 +372,15 @@ private fun SortHeader(
                 tint = p.accent,
             )
         }
+    }
+}
+
+@Composable
+private fun SortAnchorContent(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("排序：$label", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = color)
+        Spacer(Modifier.width(3.dp))
+        Icon(MiuixIcons.Symbol.Sort1.toImageVector(), contentDescription = null, modifier = Modifier.size(13.dp), tint = color)
     }
 }
 

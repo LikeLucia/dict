@@ -61,7 +61,6 @@ import kirakira.dokidoki.data.ambiguityGroups
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.ExportConflictMode
 import kirakira.dokidoki.data.ExportPayload
-import kirakira.dokidoki.data.FileSortMode
 import kirakira.dokidoki.data.InputEncoding
 import kirakira.dokidoki.data.ToneMode
 import kirakira.dokidoki.data.MainViewModel
@@ -69,8 +68,6 @@ import kirakira.dokidoki.data.MultiFileExportMode
 import kirakira.dokidoki.data.SpecialDictionaryFormat
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.ui.components.DictBottomBar
-import kirakira.dokidoki.ui.components.DropdownOverlay
-import kirakira.dokidoki.ui.components.DropdownSpec
 import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.components.LocalBottomBarBackdrop
 import kirakira.dokidoki.ui.components.LocalPageActive
@@ -101,15 +98,6 @@ import kotlin.math.sqrt
 import java.util.UUID
 
 private const val MIUIX_DETAIL_DURATION = 500
-
-/** 排序弹窗：正序、倒序，然后是三个排序依据（顺序与 FileSortMode 一致）。 */
-private val SORT_MENU_ITEMS = listOf("正序", "倒序") + FileSortMode.entries.map { it.label }
-
-/** 排序依据在弹窗里的起始下标。 */
-private const val SORT_MENU_FIRST_MODE = 2
-
-/** 报告页多音字卡片的排序弹窗项：方向 + 三个排序依据。 */
-private val REPORT_SORT_ITEMS = listOf("正序", "倒序") + FileSortMode.entries.map { it.label }
 
 /** Miuix nav 默认程序化过渡曲线（response 0.8 / damping 0.95），固定系数预计算。 */
 private class MiuixPageEasing(
@@ -166,18 +154,6 @@ fun DictApp(viewModel: MainViewModel) {
             val controller = WindowCompat.getInsetsController(window, view)
             controller.isAppearanceLightStatusBars = !dark
             controller.isAppearanceLightNavigationBars = !dark
-        }
-        var dropdown by remember { mutableStateOf<DropdownSpec?>(null) }
-        var dropdownVisible by remember { mutableStateOf(false) }
-        fun showDropdown(spec: DropdownSpec) {
-            dropdown = spec
-            dropdownVisible = true
-        }
-        fun dismissDropdown(spec: DropdownSpec) {
-            if (spec.animateExit) dropdownVisible = false else {
-                dropdownVisible = false
-                dropdown = null
-            }
         }
         var showDeleteConfirm by remember { mutableStateOf(false) }
         var showExportZipDialog by remember { mutableStateOf(false) }
@@ -260,11 +236,8 @@ fun DictApp(viewModel: MainViewModel) {
         }
         val detailVisible = detailGroup != null && state.selectedTab == 2
 
-        BackHandler(enabled = dropdown != null) {
-            dropdown = null
-        }
-        BackHandler(enabled = dropdown == null && state.selectionMode) { viewModel.clearSelection() }
-        BackHandler(enabled = dropdown == null && !state.selectionMode && state.selectedTab != 0) { viewModel.selectTab(0) }
+        BackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
+        BackHandler(enabled = !state.selectionMode && state.selectedTab != 0) { viewModel.selectTab(0) }
         BackHandler(enabled = detailVisible) { detailFileId = null }
         BackHandler(enabled = specialFormatEdit != null) { specialFormatEdit = null }
         BackHandler(enabled = specialFormatEdit == null && specialFormatsOpen) { specialFormatsOpen = false }
@@ -396,21 +369,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                         onSelectAll = viewModel::selectAllFiles,
                                                         onFocusHandled = viewModel::clearLibraryFocus,
                                                         onSortDescending = viewModel::setSortDescending,
-                                                        onOpenSortMenu = { anchor ->
-                                                            // 前两项是排序方向，其后是三个排序依据；
-                                                            // 方向与依据各自独立勾选，用分隔线隔开。
-                                                            showDropdown(DropdownSpec(
-                                                                anchor = anchor,
-                                                                items = SORT_MENU_ITEMS,
-                                                                selectedIndex = 0,
-                                                                selectedIndexes = buildSet {
-                                                                    add(if (state.sortDescending) 1 else 0)
-                                                                    add(SORT_MENU_FIRST_MODE + state.sortMode.ordinal)
-                                                                },
-                                                                dividerBefore = setOf(2),
-                                                                key = "SORT",
-                                                            ))
-                                                        },
+                                                        onSortMode = viewModel::setSortMode,
                                                         bottomPadding = bottomPadding,
                                                     )
 
@@ -420,19 +379,8 @@ fun DictApp(viewModel: MainViewModel) {
                                                         sortMode = state.reportSortMode,
                                                         sortDescending = state.reportSortDescending,
                                                         onOpenFile = { group -> detailFileId = group.fileId },
-                                                        onOpenSortMenu = { anchor ->
-                                                            showDropdown(DropdownSpec(
-                                                                anchor = anchor,
-                                                                items = REPORT_SORT_ITEMS,
-                                                                selectedIndex = 0,
-                                                                selectedIndexes = buildSet {
-                                                                    add(if (state.reportSortDescending) 1 else 0)
-                                                                    add(SORT_MENU_FIRST_MODE + state.reportSortMode.ordinal)
-                                                                },
-                                                                dividerBefore = setOf(2),
-                                                                key = "REPORT_SORT",
-                                                            ))
-                                                        },
+                                                        onSortDescending = viewModel::setReportSortDescending,
+                                                        onSortMode = viewModel::setReportSortMode,
                                                         bottomPadding = bottomPadding,
                                                     )
 
@@ -569,33 +517,6 @@ fun DictApp(viewModel: MainViewModel) {
                             )
                         }
 
-                        dropdown?.let { spec ->
-                            DropdownOverlay(
-                                spec = spec,
-                                visible = dropdownVisible,
-                                onDismiss = { dismissDropdown(spec) },
-                                onDismissFinished = {
-                                    if (spec.animateExit && !dropdownVisible && dropdown === spec) dropdown = null
-                                },
-                                onSelect = { index ->
-                                    dismissDropdown(spec)
-                                    when (spec.key) {
-                                        "REPORT_SORT" -> when {
-                                            index == 0 -> viewModel.setReportSortDescending(false)
-                                            index == 1 -> viewModel.setReportSortDescending(true)
-                                            else -> FileSortMode.entries.getOrNull(index - SORT_MENU_FIRST_MODE)
-                                                ?.let(viewModel::setReportSortMode)
-                                        }
-                                        "SORT" -> when {
-                                            index == 0 -> viewModel.setSortDescending(false)
-                                            index == 1 -> viewModel.setSortDescending(true)
-                                            else -> FileSortMode.entries.getOrNull(index - SORT_MENU_FIRST_MODE)
-                                                ?.let(viewModel::setSortMode)
-                                        }
-                                    }
-                                },
-                            )
-                        }
                     }
                 },
                 detail = {
