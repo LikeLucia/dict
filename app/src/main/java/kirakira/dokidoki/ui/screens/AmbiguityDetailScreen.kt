@@ -673,7 +673,6 @@ private fun DetailEntryRow(
                     if (code != null && code.matches(Regex("[a-z]{2}")) && code != usedCode) other to code else null
                 }.distinctBy { it.second }
             } else reading.others.map { it to it }
-            if (alignFlypy && choices.isEmpty()) return@readingLoop
             if (alignFlypy && usedCode != null && usedCode.matches(Regex("[a-z]{2}"))) {
                 CopyableReading(
                     value = usedCode,
@@ -681,6 +680,7 @@ private fun DetailEntryRow(
                     modifier = Modifier.padding(start = 16.dp),
                 )
             }
+            if (alignFlypy && choices.isEmpty()) return@readingLoop
             Text(
                 text = reading.character + when {
                     alignFlypy -> " · 其他编码"
