@@ -202,8 +202,6 @@ fun TeakMorphMenuHost(
             },
             anchor = state.anchor,
             backdrop = backdrop,
-            onExitFinished = onExitFinished,
-            fadeShadowOnDismiss = backdrop != null && state.anchorShadowHosted,
             anchorContent = {
                 val copy = state.triggerContent
                 Box(Modifier.fillMaxSize()) {
