@@ -549,7 +549,7 @@ fun DictBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifie
     val labelWidth = remember(items, labelStyle, measurer, density) {
         with(density) {
             items.maxOf { item ->
-                measurer.measure(item.label, labelStyle, maxLines = 1).size.width
+                measurer.measure(item.label.orEmpty(), labelStyle, maxLines = 1).size.width
             }.toDp()
         }
     }
