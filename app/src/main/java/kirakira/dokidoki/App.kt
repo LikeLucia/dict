@@ -80,7 +80,6 @@ import kirakira.dokidoki.ui.screens.HomeScreen
 import kirakira.dokidoki.ui.screens.LibScreen
 import kirakira.dokidoki.ui.screens.LibraryBatchAction
 import kirakira.dokidoki.ui.screens.LibraryBatchActionBar
-import kirakira.dokidoki.ui.screens.LibraryBatchActionBar
 import kirakira.dokidoki.ui.screens.ReportScreen
 import kirakira.dokidoki.ui.screens.SourceLicenseScreen
 import kirakira.dokidoki.ui.screens.SettingsScreen
