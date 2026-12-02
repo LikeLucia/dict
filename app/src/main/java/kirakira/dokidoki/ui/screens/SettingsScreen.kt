@@ -333,46 +333,52 @@ fun SettingsScreen(
         )
     }
 
-    GlassIconDropdownMenu(
-        show = openedMenu == SettingsMenu.AUX_TYPE,
-        onDismissRequest = { openedMenu = null }, anchor = auxAnchor,
-        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
-        entries = glassSettingsEntries(AuxType.entries.map { it.label }, state.auxType.ordinal) { onSelectAux(AuxType.entries[it]) },
-        backdrop = backdrop, horizontalAlignment = Alignment.End,
-        collapseOnSelection = true,
-    )
-    GlassIconDropdownMenu(
-        show = openedMenu == SettingsMenu.TONE,
-        onDismissRequest = { openedMenu = null }, anchor = toneAnchor,
-        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
-        entries = glassSettingsEntries(ToneMode.entries.map { it.label }, state.tone.ordinal) { onSetTone(ToneMode.entries[it]) },
-        backdrop = backdrop, horizontalAlignment = Alignment.End,
-        collapseOnSelection = true,
-    )
-    GlassIconDropdownMenu(
-        show = openedMenu == SettingsMenu.INPUT_ENCODING,
-        onDismissRequest = { openedMenu = null }, anchor = encodingAnchor,
-        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
-        entries = glassSettingsEntries(InputEncoding.entries.map { it.label }, state.inputEncoding.ordinal) { onSetInputEncoding(InputEncoding.entries[it]) },
-        backdrop = backdrop, horizontalAlignment = Alignment.End,
-        collapseOnSelection = true,
-    )
-    GlassIconDropdownMenu(
-        show = openedMenu == SettingsMenu.EXPORT_CONFLICT,
-        onDismissRequest = { openedMenu = null }, anchor = exportConflictAnchor,
-        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
-        entries = glassSettingsEntries(ExportConflictMode.entries.map { it.label }, state.exportConflictMode.ordinal) { onSetExportConflictMode(ExportConflictMode.entries[it]) },
-        backdrop = backdrop, horizontalAlignment = Alignment.End,
-        collapseOnSelection = true,
-    )
-    GlassIconDropdownMenu(
-        show = openedMenu == SettingsMenu.MULTI_FILE_EXPORT,
-        onDismissRequest = { openedMenu = null }, anchor = multiFileExportAnchor,
-        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
-        entries = glassSettingsEntries(MultiFileExportMode.entries.map { it.label }, state.multiFileExportMode.ordinal) { onSetMultiFileExportMode(MultiFileExportMode.entries[it]) },
-        backdrop = backdrop, horizontalAlignment = Alignment.End,
-        collapseOnSelection = true,
-    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = bottomPadding),
+    ) {
+        GlassIconDropdownMenu(
+            show = openedMenu == SettingsMenu.AUX_TYPE,
+            onDismissRequest = { openedMenu = null }, anchor = auxAnchor,
+            anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+            entries = glassSettingsEntries(AuxType.entries.map { it.label }, state.auxType.ordinal) { onSelectAux(AuxType.entries[it]) },
+            backdrop = backdrop, horizontalAlignment = Alignment.End,
+            collapseOnSelection = true,
+        )
+        GlassIconDropdownMenu(
+            show = openedMenu == SettingsMenu.TONE,
+            onDismissRequest = { openedMenu = null }, anchor = toneAnchor,
+            anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+            entries = glassSettingsEntries(ToneMode.entries.map { it.label }, state.tone.ordinal) { onSetTone(ToneMode.entries[it]) },
+            backdrop = backdrop, horizontalAlignment = Alignment.End,
+            collapseOnSelection = true,
+        )
+        GlassIconDropdownMenu(
+            show = openedMenu == SettingsMenu.INPUT_ENCODING,
+            onDismissRequest = { openedMenu = null }, anchor = encodingAnchor,
+            anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+            entries = glassSettingsEntries(InputEncoding.entries.map { it.label }, state.inputEncoding.ordinal) { onSetInputEncoding(InputEncoding.entries[it]) },
+            backdrop = backdrop, horizontalAlignment = Alignment.End,
+            collapseOnSelection = true,
+        )
+        GlassIconDropdownMenu(
+            show = openedMenu == SettingsMenu.EXPORT_CONFLICT,
+            onDismissRequest = { openedMenu = null }, anchor = exportConflictAnchor,
+            anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+            entries = glassSettingsEntries(ExportConflictMode.entries.map { it.label }, state.exportConflictMode.ordinal) { onSetExportConflictMode(ExportConflictMode.entries[it]) },
+            backdrop = backdrop, horizontalAlignment = Alignment.End,
+            collapseOnSelection = true,
+        )
+        GlassIconDropdownMenu(
+            show = openedMenu == SettingsMenu.MULTI_FILE_EXPORT,
+            onDismissRequest = { openedMenu = null }, anchor = multiFileExportAnchor,
+            anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+            entries = glassSettingsEntries(MultiFileExportMode.entries.map { it.label }, state.multiFileExportMode.ordinal) { onSetMultiFileExportMode(MultiFileExportMode.entries[it]) },
+            backdrop = backdrop, horizontalAlignment = Alignment.End,
+            collapseOnSelection = true,
+        )
+    }
     }
 }
 

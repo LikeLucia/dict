@@ -307,25 +307,31 @@ fun LibScreen(
             item(key = "bottom-gap") { Spacer(Modifier.height(PageBottomSpacing)) }
         }
     }
-        GlassIconDropdownMenu(
-            show = sortMenuOpen,
-            onDismissRequest = { sortMenuOpen = false },
-            anchor = sortMenuAnchor,
-            anchorContent = { SortAnchorContent(sortMenuLabel, p.accent) },
-            entries = listOf(
-                DropdownEntry(items = listOf(
-                    DropdownItem(text = "正序", selected = !state.sortDescending, onClick = { onSortDescending(false) }),
-                    DropdownItem(text = "倒序", selected = state.sortDescending, onClick = { onSortDescending(true) }),
-                )),
-                DropdownEntry(items = FileSortMode.entries.map { mode ->
-                    DropdownItem(text = mode.label, selected = mode == state.sortMode, onClick = { onSortMode(mode) })
-                }),
-            ),
-            backdrop = LocalBarBackdrop.current?.rawBackdrop,
-            sizing = GlassPopupSizing(minWidth = 196.dp, maxWidth = 196.dp, safeMargin = 12.dp),
-            horizontalAlignment = Alignment.End,
-            collapseOnSelection = true,
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = bottomPadding),
+        ) {
+            GlassIconDropdownMenu(
+                show = sortMenuOpen,
+                onDismissRequest = { sortMenuOpen = false },
+                anchor = sortMenuAnchor,
+                anchorContent = { SortAnchorContent(sortMenuLabel, p.accent) },
+                entries = listOf(
+                    DropdownEntry(items = listOf(
+                        DropdownItem(text = "正序", selected = !state.sortDescending, onClick = { onSortDescending(false) }),
+                        DropdownItem(text = "倒序", selected = state.sortDescending, onClick = { onSortDescending(true) }),
+                    )),
+                    DropdownEntry(items = FileSortMode.entries.map { mode ->
+                        DropdownItem(text = mode.label, selected = mode == state.sortMode, onClick = { onSortMode(mode) })
+                    }),
+                ),
+                backdrop = LocalBarBackdrop.current?.rawBackdrop,
+                sizing = GlassPopupSizing(minWidth = 196.dp, maxWidth = 196.dp, safeMargin = 12.dp),
+                horizontalAlignment = Alignment.End,
+                collapseOnSelection = true,
+            )
+        }
     }
 }
 @Composable

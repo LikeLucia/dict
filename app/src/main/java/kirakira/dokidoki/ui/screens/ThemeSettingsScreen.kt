@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import kirakira.dokidoki.data.DictUiState
@@ -47,6 +48,7 @@ fun ThemeSettingsScreen(
     onBack: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onToggleBlur: (Boolean) -> Unit,
+    bottomPadding: Dp = 150.dp,
     modifier: Modifier = Modifier,
 ) {
     val p = DictTheme.palette
@@ -111,21 +113,27 @@ fun ThemeSettingsScreen(
         }
     }
     }
-    GlassIconDropdownMenu(
-        show = themeMenuOpen,
-        onDismissRequest = { themeMenuOpen = false },
-        anchor = themeAnchor,
-        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
-        entries = listOf(
-            DropdownEntry(
-                items = ThemeMode.entries.map { mode ->
-                    DropdownItem(text = mode.label, selected = state.themeMode == mode, onClick = { onSelectTheme(mode) })
-                },
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = bottomPadding),
+    ) {
+        GlassIconDropdownMenu(
+            show = themeMenuOpen,
+            onDismissRequest = { themeMenuOpen = false },
+            anchor = themeAnchor,
+            anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+            entries = listOf(
+                DropdownEntry(
+                    items = ThemeMode.entries.map { mode ->
+                        DropdownItem(text = mode.label, selected = state.themeMode == mode, onClick = { onSelectTheme(mode) })
+                    },
+                ),
             ),
-        ),
-        backdrop = pageBackdrop?.rawBackdrop,
-        horizontalAlignment = Alignment.End,
-        collapseOnSelection = true,
-    )
+            backdrop = pageBackdrop?.rawBackdrop,
+            horizontalAlignment = Alignment.End,
+            collapseOnSelection = true,
+        )
+    }
     }
 }
