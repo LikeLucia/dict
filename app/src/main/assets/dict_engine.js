@@ -367,7 +367,8 @@ function generateSyllables(word,st){
  const toneType=st.opt.toneType||'symbol';const po={type:'array',toneType};if(toneType==='none')po.v=true;
  let syll=pinyinPro.pinyin(word,po).map(x=>toneType==='num'?x.toLowerCase().replace(/ü/g,'v'):x.toLowerCase());
  if(syll.length!==Array.from(word).length||syll.some(x=>!validSyllable(x)))return null;
- return applyZiReadings(word,syll,toneType);
+ const readings=applyZiReadings(word,syll,toneType);
+ return st.opt.specialFormat?readings.map(reading=>reading.toLowerCase()):readings;
 }
 function generateMixedCode(word,st,addAux,tokenSeparator=" "){
  const o=st.opt,units=segmentWord(word),parts=[];
