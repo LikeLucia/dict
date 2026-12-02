@@ -633,3 +633,20 @@ private fun MiuixNumberField(
         modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = label },
     )
 }
+
+@Composable
+private fun glassSettingsEntries(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+): List<DropdownEntry> = listOf(
+    DropdownEntry(
+        items = labels.mapIndexed { index, label ->
+            DropdownItem(
+                text = label,
+                selected = index == selectedIndex,
+                onClick = { onSelect(index) },
+            )
+        },
+    ),
+)

@@ -122,7 +122,7 @@ fun ThemeSettingsScreen(
                 },
             ),
         ),
-        backdrop = pageBackdrop.rawBackdrop,
+        backdrop = pageBackdrop?.rawBackdrop,
         collapseOnSelection = true,
     )
     }
