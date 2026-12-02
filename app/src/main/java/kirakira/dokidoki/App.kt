@@ -285,37 +285,40 @@ fun DictApp(viewModel: MainViewModel) {
                                         Scaffold(
                                             modifier = Modifier.fillMaxSize(),
                                             bottomBar = {
-                                                if (state.selectedTab == 1) {
-                                                    val selectableIds = state.files.mapNotNull { it.id }
-                                                    val allSelected = selectableIds.isNotEmpty() &&
-                                                        state.selectedFileIds.containsAll(selectableIds)
-                                                    val canExport = state.files.any {
-                                                        it.id in state.selectedFileIds && it.hasOutput
-                                                    }
-                                                    val actions = listOf(
-                                                        TeakBatchAction(
-                                                            key = "all",
-                                                            label = if (allSelected) "取消全选" else "全选",
-                                                            enabled = selectableIds.isNotEmpty(),
-                                                        ),
-                                                        TeakBatchAction("export", "导出", enabled = canExport),
-                                                        TeakBatchAction(
-                                                            "delete", "删除",
-                                                            enabled = state.selectedFileIds.isNotEmpty(), danger = true,
-                                                        ),
-                                                        TeakBatchAction("cancel", "取消"),
-                                                    )
-                                                    Box(Modifier.fillMaxWidth()) {
-                                                        if (!state.selectionMode) {
-                                                            Box(Modifier.align(Alignment.BottomCenter)) {
-                                                                BottomArea(
-                                                                    state = state,
-                                                                    onSelectTab = viewModel::selectTab,
-                                                                    onStart = viewModel::startProcessing,
-                                                                    onCancel = viewModel::cancelProcessing,
-                                                                )
-                                                            }
+                                                val isLibraryTab = state.selectedTab == 1
+                                                // Keep BottomArea at the same composition position across tabs so
+                                                // GlassNavigationBar retains its remembered indicator springs.
+                                                Box(Modifier.fillMaxWidth()) {
+                                                    if (!isLibraryTab || !state.selectionMode) {
+                                                        Box(Modifier.align(Alignment.BottomCenter)) {
+                                                            BottomArea(
+                                                                state = state,
+                                                                onSelectTab = viewModel::selectTab,
+                                                                onStart = viewModel::startProcessing,
+                                                                onCancel = viewModel::cancelProcessing,
+                                                            )
                                                         }
+                                                    }
+                                                    if (isLibraryTab) {
+                                                        val selectableIds = state.files.mapNotNull { it.id }
+                                                        val allSelected = selectableIds.isNotEmpty() &&
+                                                            state.selectedFileIds.containsAll(selectableIds)
+                                                        val canExport = state.files.any {
+                                                            it.id in state.selectedFileIds && it.hasOutput
+                                                        }
+                                                        val actions = listOf(
+                                                            TeakBatchAction(
+                                                                key = "all",
+                                                                label = if (allSelected) "取消全选" else "全选",
+                                                                enabled = selectableIds.isNotEmpty(),
+                                                            ),
+                                                            TeakBatchAction("export", "导出", enabled = canExport),
+                                                            TeakBatchAction(
+                                                                "delete", "删除",
+                                                                enabled = state.selectedFileIds.isNotEmpty(), danger = true,
+                                                            ),
+                                                            TeakBatchAction("cancel", "取消"),
+                                                        )
                                                         TeakBatchActionBar(
                                                             visible = state.selectionMode,
                                                             actions = actions,
@@ -338,13 +341,6 @@ fun DictApp(viewModel: MainViewModel) {
                                                             },
                                                         )
                                                     }
-                                                } else {
-                                                    BottomArea(
-                                                        state = state,
-                                                        onSelectTab = viewModel::selectTab,
-                                                        onStart = viewModel::startProcessing,
-                                                        onCancel = viewModel::cancelProcessing,
-                                                    )
                                                 }
                                             },
                                         ) { padding ->
