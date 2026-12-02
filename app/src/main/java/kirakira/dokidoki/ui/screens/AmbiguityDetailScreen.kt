@@ -674,6 +674,13 @@ private fun DetailEntryRow(
                 }.distinctBy { it.second }
             } else reading.others.map { it to it }
             if (alignFlypy && choices.isEmpty()) return@readingLoop
+            if (alignFlypy && usedCode != null && usedCode.matches(Regex("[a-z]{2}"))) {
+                CopyableReading(
+                    value = usedCode,
+                    label = reading.character + " · 当前编码：" + usedCode,
+                    modifier = Modifier.padding(start = 16.dp),
+                )
+            }
             Text(
                 text = reading.character + when {
                     alignFlypy -> " · 其他编码"
