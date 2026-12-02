@@ -78,6 +78,8 @@ import kirakira.dokidoki.ui.screens.AboutScreen
 import kirakira.dokidoki.ui.screens.AmbiguityDetailScreen
 import kirakira.dokidoki.ui.screens.HomeScreen
 import kirakira.dokidoki.ui.screens.LibScreen
+import kirakira.dokidoki.ui.screens.LibraryBatchAction
+import kirakira.dokidoki.ui.screens.LibraryBatchActionBar
 import kirakira.dokidoki.ui.screens.LibraryBatchActionBar
 import kirakira.dokidoki.ui.screens.ReportScreen
 import kirakira.dokidoki.ui.screens.SourceLicenseScreen
@@ -299,18 +301,55 @@ fun DictApp(viewModel: MainViewModel) {
                                         Scaffold(
                                             modifier = Modifier.fillMaxSize(),
                                             bottomBar = {
-                                                if (state.selectedTab == 1 && state.selectionMode) {
-                                                    // Pager 外的底栏使用视口玻璃采样层，避免采到工具栏自身。
-                                                    LibraryBatchActionBar(
-                                                        state = state,
-                                                        onSelectAll = viewModel::selectAllFiles,
-                                                        onClearFileSelection = viewModel::clearFileSelection,
-                                                        onBatchExport = doBatchExport,
-                                                        onDeleteSelection = {
-                                                            if (state.selectedFileIds.isNotEmpty()) showDeleteConfirm = true
-                                                        },
-                                                        onClearSelection = viewModel::clearSelection,
+                                                if (state.selectedTab == 1) {
+                                                    val selectableIds = state.files.mapNotNull { it.id }
+                                                    val allSelected = selectableIds.isNotEmpty() &&
+                                                        state.selectedFileIds.containsAll(selectableIds)
+                                                    val canExport = state.files.any {
+                                                        it.id in state.selectedFileIds && it.hasOutput
+                                                    }
+                                                    val actions = listOf(
+                                                        LibraryBatchAction(
+                                                            key = "all",
+                                                            label = if (allSelected) "取消全选" else "全选",
+                                                            enabled = selectableIds.isNotEmpty(),
+                                                        ),
+                                                        LibraryBatchAction("export", "导出", enabled = canExport),
+                                                        LibraryBatchAction(
+                                                            "delete", "删除",
+                                                            enabled = state.selectedFileIds.isNotEmpty(), danger = true,
+                                                        ),
+                                                        LibraryBatchAction("cancel", "取消"),
                                                     )
+                                                    Box(Modifier.fillMaxWidth()) {
+                                                        if (!state.selectionMode) {
+                                                            Box(Modifier.align(Alignment.BottomCenter)) {
+                                                                BottomArea(
+                                                                    state = state,
+                                                                    onSelectTab = viewModel::selectTab,
+                                                                    onStart = viewModel::startProcessing,
+                                                                    onCancel = viewModel::cancelProcessing,
+                                                                )
+                                                            }
+                                                        }
+                                                        LibraryBatchActionBar(
+                                                            visible = state.selectionMode,
+                                                            actions = actions,
+                                                            selectedCount = state.selectedFileIds.size,
+                                                            modifier = Modifier.align(Alignment.BottomEnd),
+                                                            onAction = { action ->
+                                                                when (action.key) {
+                                                                    "all" -> if (allSelected) viewModel.clearFileSelection()
+                                                                        else viewModel.selectAllFiles()
+                                                                    "export" -> doBatchExport()
+                                                                    "delete" -> if (state.selectedFileIds.isNotEmpty()) {
+                                                                        showDeleteConfirm = true
+                                                                    }
+                                                                    "cancel" -> viewModel.clearSelection()
+                                                                }
+                                                            },
+                                                        )
+                                                    }
                                                 } else {
                                                     BottomArea(
                                                         state = state,

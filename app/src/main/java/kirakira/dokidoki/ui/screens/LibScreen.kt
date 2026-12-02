@@ -67,20 +67,16 @@ import kirakira.dokidoki.ui.components.DropdownAnchor
 import kirakira.dokidoki.ui.components.captureDropdownAnchor
 import kirakira.dokidoki.ui.components.DictScaffoldPage
 import kirakira.dokidoki.ui.components.GlassScrollableSegmentedTabRow
-import kirakira.dokidoki.ui.components.LocalBottomBarBackdrop
 import kirakira.dokidoki.ui.components.PageBottomSpacing
 import kirakira.dokidoki.ui.components.StatusBadge
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.theme.DictTheme
 import kotlinx.coroutines.delay
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
@@ -426,114 +422,6 @@ private fun FilterChips(
         onSelected = onSelect,
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-/**
- * Miuix 官方玻璃悬浮工具栏承载批量操作；操作项也使用 Miuix TextButton，页面不自绘背景或按钮。
- * 导出仅调用原有回调，选中状态由导出成功后的 ViewModel 流程处理。
- */
-@Composable
-internal fun LibraryBatchActionBar(
-    state: DictUiState,
-    onSelectAll: () -> Unit,
-    onClearFileSelection: () -> Unit,
-    onBatchExport: () -> Unit,
-    onDeleteSelection: () -> Unit,
-    onClearSelection: () -> Unit,
-) {
-    val p = DictTheme.palette
-    val selectableIds = state.files.mapNotNull { it.id }
-    val allSelected = selectableIds.isNotEmpty() && state.selectedFileIds.containsAll(selectableIds)
-    val canExport = state.files.any { it.id in state.selectedFileIds && it.hasOutput }
-    val normalColors = ButtonDefaults.textButtonColors(
-        color = Color.Transparent,
-        disabledColor = Color.Transparent,
-        textColor = p.text2,
-        disabledTextColor = p.text3.copy(alpha = 0.45f),
-    )
-    val exportColors = ButtonDefaults.textButtonColors(
-        color = Color.Transparent,
-        disabledColor = Color.Transparent,
-        textColor = p.accent,
-        disabledTextColor = p.text3.copy(alpha = 0.45f),
-    )
-    val deleteColors = ButtonDefaults.textButtonColors(
-        color = Color.Transparent,
-        disabledColor = Color.Transparent,
-        textColor = Color(0xFFE5484D),
-        disabledTextColor = p.text3.copy(alpha = 0.45f),
-    )
-    Box(
-        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-        contentAlignment = Alignment.BottomEnd,
-    ) {
-        AnimatedVisibility(
-            visible = state.selectionMode,
-            modifier = Modifier.padding(end = 16.dp, bottom = 14.dp),
-            enter = fadeIn(tween(160)) + expandVertically(
-                animationSpec = tween(200),
-                expandFrom = Alignment.Bottom,
-            ),
-            exit = fadeOut(tween(120)) + shrinkVertically(
-                animationSpec = tween(160),
-                shrinkTowards = Alignment.Bottom,
-            ),
-        ) {
-            GlassFloatingToolbar(
-                backdrop = LocalBottomBarBackdrop.current?.rawBackdrop,
-                outSidePadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "已选 ${state.selectedFileIds.size}",
-                        fontSize = 11.sp,
-                        color = p.text2,
-                        modifier = Modifier.padding(start = 4.dp, end = 2.dp),
-                    )
-                    TextButton(
-                        text = if (allSelected) "取消全选" else "全选",
-                        onClick = { if (allSelected) onClearFileSelection() else onSelectAll() },
-                        enabled = state.selectionMode && state.files.any { it.id != null },
-                        minWidth = 0.dp,
-                        minHeight = 40.dp,
-                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        colors = normalColors,
-                    )
-                    TextButton(
-                        text = "导出",
-                        onClick = onBatchExport,
-                        enabled = state.selectionMode && canExport,
-                        minWidth = 0.dp,
-                        minHeight = 40.dp,
-                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        colors = exportColors,
-                    )
-                    TextButton(
-                        text = "删除",
-                        onClick = onDeleteSelection,
-                        enabled = state.selectionMode && state.selectedFileIds.isNotEmpty(),
-                        minWidth = 0.dp,
-                        minHeight = 40.dp,
-                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        colors = deleteColors,
-                    )
-                    TextButton(
-                        text = "取消",
-                        onClick = onClearSelection,
-                        enabled = state.selectionMode,
-                        minWidth = 0.dp,
-                        minHeight = 40.dp,
-                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        colors = normalColors,
-                    )
-                }
-            }
-        }
-    }
 }
 
 @Composable

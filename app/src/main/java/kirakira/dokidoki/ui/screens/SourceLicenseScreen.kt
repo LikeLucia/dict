@@ -27,6 +27,8 @@ private const val KOTLINX_COROUTINES_URL = "https://github.com/Kotlin/kotlinx.co
 private const val KOTLINX_SERIALIZATION_URL = "https://github.com/Kotlin/kotlinx.serialization"
 private const val C001APK_URL = "https://github.com/KiritoXDone/c001apk"
 private const val MISHKA_URL = "https://github.com/YuKongA/Mishka"
+private const val BDFUN_BATCH_BAR_URL = "https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI/src/main/kotlin/com/aritxonly/teak/common/navigation/TeakBatchActionBar.kt"
+private const val GPL3_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 private const val QUICKJS_JAVA_URL = "https://github.com/cashapp/quickjs-java"
 private const val QUICKJS_URL = "https://github.com/bellard/quickjs"
 private const val PINYIN_PRO_URL = "https://github.com/zh-lx/pinyin-pro"
@@ -61,6 +63,8 @@ internal val SourceLicenseItems = listOf(
     SourceLicenseItem("Miuix", "YuKongA / compose-miuix-ui contributors", MIUIX_URL, "Apache License 2.0"),
     SourceLicenseItem("c001apk", "KiritoXDone", C001APK_URL, "GNU Affero General Public License v3.0"),
     SourceLicenseItem("Mishka UI", "YuKongA", MISHKA_URL, "GNU General Public License v3.0"),
+    SourceLicenseItem("bdFun 批量操作条", "QxTeak", BDFUN_BATCH_BAR_URL, "GNU General Public License v3.0"),
+    SourceLicenseItem("GNU GPL v3.0", "Free Software Foundation", GPL3_URL, "完整文本随应用附在 licenses/GPL-3.0.txt"),
     SourceLicenseItem("app.cash QuickJS Android", "app.cash", QUICKJS_JAVA_URL, "Apache License 2.0"),
     SourceLicenseItem("QuickJS C Engine", "Bellard", QUICKJS_URL, "MIT License"),
     SourceLicenseItem("pinyin-pro", "zh-lx", PINYIN_PRO_URL, "MIT License"),

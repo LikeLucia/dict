@@ -21,6 +21,7 @@
 - **c001apk**（[KiritoXDone/c001apk](https://github.com/KiritoXDone/c001apk)，参考提交 `8cfc1c099c5b473614e02f68de3fd1091cd571dc`）：GNU Affero General Public License v3.0（AGPL-3.0）。`Api33BarBackdrop.kt`、`BarBackdrop.kt` 的模糊栏管线，以及顶栏、底栏、词库分类轨道的玻璃布局与交互，参考/移植自该项目的 `app/src/main/java/com/example/c001apk/compose/ui/component/Api33BarBackdrop.kt`、`BlurredBar.kt`、`MiuixScaffold.kt`、`MiuixNavigationScaffold.kt`、`MiuixTabs.kt`；关于页的居中图标、版本信息与项目列表布局参考该项目的 `ui/settings/AboutScreen.kt`；`FlowLightBackground.kt` 的流光渐变背景移植自该项目的 `ui/component/FlowLightBackground.kt`。
 - **BoxProxy**（[boxproxy/boxproxy](https://github.com/boxproxy/boxproxy)，提交 `bf0b1d5`）：GNU General Public License v3.0（GPL-3.0）。c001apk 的渐进模糊与标签材质实现注明参考该项目，本次移植一并保留该来源说明。
 - **Mishka**（[YuKongA/Mishka](https://github.com/YuKongA/Mishka)）：GNU General Public License v3.0（GPL-3.0）。固定顶栏滚动页与玻璃底栏参数参考该项目。
+- **bdFun 批量操作条**（[QxTeak/bdFun](https://github.com/QxTeak/bdFun/tree/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064)，来源文件 [`TeakBatchActionBar.kt`](https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI/src/main/kotlin/com/aritxonly/teak/common/navigation/TeakBatchActionBar.kt)，固定提交 `ba8f58107bdc0b8c7cee1a3ee192de11b32ff064`）：GNU General Public License v3.0（GPL-3.0）。`LibraryBatchActionBar.kt` 是该组件的修改适配版本：将 `TeakGlassSurface` / `TeakGlassRecipes` / Capsule 映射为 Miuix `GlassFloatingToolbar`，将 `TeakMotion` 映射为 Compose spring 动画，操作项改用 Miuix `TextButton`。该组件保持 GPL-3.0-only；完整许可证随应用附在 `licenses/GPL-3.0.txt`。
 
 ## 辅助码数据与多音字数据
 
