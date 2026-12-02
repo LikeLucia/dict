@@ -34,7 +34,7 @@ android {
 
     defaultConfig {
         applicationId = "kirakira.dokidoki"
-        minSdk = 24
+        minSdk = 33
         targetSdk = 37
         versionCode = buildVersionCode
         versionName = buildVersionName
@@ -79,12 +79,13 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 }
 
 dependencies {
+    implementation(project(":TeakUI"))
     implementation(compose.runtime)
     implementation(compose.foundation)
     implementation(compose.ui)
@@ -100,4 +101,5 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-glass:0.9.5-rc03")
     implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc03")
     implementation("top.yukonga.miuix.kmp:miuix-icons-symbol:0.9.5-rc03")
+    implementation("androidx.compose.material3:material3:1.5.0-alpha22")
 }

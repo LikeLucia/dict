@@ -9,7 +9,7 @@
 ## 应用依赖与处理引擎
 
 - **Compose Multiplatform 与 AndroidX**：Compose Runtime、Compose Foundation、Compose UI、Compose Components Resources，以及 AndroidX Activity Compose、Core KTX、Lifecycle ViewModel Compose、DataStore Preferences、Graphics Path，均采用 Apache License 2.0。Graphics Path 使用的本地原生库包含 16 KB RELRO 对齐补丁。
-- **Miuix 0.9.5-rc02**：`miuix-ui`、`miuix-glass`、`miuix-preference`、`miuix-icons`、`miuix-glass-icons`，采用 Apache License 2.0。
+- **Miuix 0.9.5-rc03**：`miuix-ui`、`miuix-glass`、`miuix-preference`、`miuix-icons-symbol`，以及 TeakUI 使用的 `miuix-nav`、`miuix-blur`、`miuix-icons`，采用 Apache License 2.0。
 - **QuickJS**：QuickJS 2021-03-27 引擎采用 MIT License；`app.cash/quickjs-java` 包装采用 Apache License 2.0。本项目使用基于 app.cash 0.9.2 包装重新编译、用于 16 KB 页面兼容的本地 AAR（`app/libs/quickjs-android-0.9.2-16kb.aar`）。
 - **pinyin-pro 3.27.0**：MIT License，Copyright (c) 2022-present zh-lx。
 - **Kotlinx Coroutines / Kotlinx Serialization**：Apache License 2.0。
@@ -21,7 +21,7 @@
 - **c001apk**（[KiritoXDone/c001apk](https://github.com/KiritoXDone/c001apk)，参考提交 `8cfc1c099c5b473614e02f68de3fd1091cd571dc`）：GNU Affero General Public License v3.0（AGPL-3.0）。`Api33BarBackdrop.kt`、`BarBackdrop.kt` 的模糊栏管线，以及顶栏、底栏、词库分类轨道的玻璃布局与交互，参考/移植自该项目的 `app/src/main/java/com/example/c001apk/compose/ui/component/Api33BarBackdrop.kt`、`BlurredBar.kt`、`MiuixScaffold.kt`、`MiuixNavigationScaffold.kt`、`MiuixTabs.kt`；关于页的居中图标、版本信息与项目列表布局参考该项目的 `ui/settings/AboutScreen.kt`；`FlowLightBackground.kt` 的流光渐变背景移植自该项目的 `ui/component/FlowLightBackground.kt`。
 - **BoxProxy**（[boxproxy/boxproxy](https://github.com/boxproxy/boxproxy)，提交 `bf0b1d5`）：GNU General Public License v3.0（GPL-3.0）。c001apk 的渐进模糊与标签材质实现注明参考该项目，本次移植一并保留该来源说明。
 - **Mishka**（[YuKongA/Mishka](https://github.com/YuKongA/Mishka)）：GNU General Public License v3.0（GPL-3.0）。固定顶栏滚动页与玻璃底栏参数参考该项目。
-- **bdFun 批量操作条**（[QxTeak/bdFun](https://github.com/QxTeak/bdFun/tree/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064)，来源文件 [`TeakBatchActionBar.kt`](https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI/src/main/kotlin/com/aritxonly/teak/common/navigation/TeakBatchActionBar.kt)，固定提交 `ba8f58107bdc0b8c7cee1a3ee192de11b32ff064`）：GNU General Public License v3.0（GPL-3.0）。`LibraryBatchActionBar.kt` 是该组件的修改适配版本：将 `TeakGlassSurface` / `TeakGlassRecipes` / Capsule 映射为 Miuix `GlassFloatingToolbar`，将 `TeakMotion` 映射为 Compose spring 动画，操作项改用 Miuix `TextButton`。该组件保持 GPL-3.0-only；完整许可证随应用附在 `licenses/GPL-3.0.txt`。
+- **TeakUI（QxTeak/bdFun）**（[QxTeak/bdFun](https://github.com/QxTeak/bdFun/tree/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064)，固定提交 `ba8f58107bdc0b8c7cee1a3ee192de11b32ff064`）：GNU General Public License v3.0 only（GPL-3.0-only）。`TeakUI/` 是从该仓库导入的完整本地 Gradle 模块，保留其 README、来源清单（`docs/PROVENANCE.md`）、第三方声明与 Lucide 图标许可证；词库多选操作条直接调用 TeakUI 的 `TeakBatchActionBar`、`TeakGlassSurface` 和 `TeakGlassRecipes`，没有本地自绘替代实现。TeakUI 的完整 GPL-3.0 许可证文本见 `TeakUI/LICENSE`，应用内也随 `licenses/GPL-3.0.txt` 提供。
 
 ## 辅助码数据与多音字数据
 

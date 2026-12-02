@@ -51,6 +51,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.view.WindowCompat
+import com.aritxonly.teak.common.material.LocalTeakMaterialSpec
+import com.aritxonly.teak.common.material.TeakMaterialFineTuning
+import com.aritxonly.teak.common.material.TeakMaterialSpec
+import com.aritxonly.teak.common.navigation.TeakBatchAction
+import com.aritxonly.teak.common.navigation.TeakBatchActionBar
 import kirakira.dokidoki.data.AuxType
 import kirakira.dokidoki.data.ambiguityGroups
 import kirakira.dokidoki.data.DictUiState
@@ -78,8 +83,6 @@ import kirakira.dokidoki.ui.screens.AboutScreen
 import kirakira.dokidoki.ui.screens.AmbiguityDetailScreen
 import kirakira.dokidoki.ui.screens.HomeScreen
 import kirakira.dokidoki.ui.screens.LibScreen
-import kirakira.dokidoki.ui.screens.LibraryBatchAction
-import kirakira.dokidoki.ui.screens.LibraryBatchActionBar
 import kirakira.dokidoki.ui.screens.ReportScreen
 import kirakira.dokidoki.ui.screens.SourceLicenseScreen
 import kirakira.dokidoki.ui.screens.SettingsScreen
@@ -273,9 +276,18 @@ fun DictApp(viewModel: MainViewModel) {
         // Pager 预组合的相邻页靠 LocalPageActive 控制，只有前台页往页面级层里录。
         val barBackdrop = rememberBarBackdrop(state.blurBars)
         val bottomBarBackdrop = rememberBarBackdrop(state.blurBars)
+        val teakMaterialSpec = remember(state.blurBars) {
+            TeakMaterialSpec(
+                enabled = state.blurBars,
+                blurEnabled = state.blurBars && Build.VERSION.SDK_INT >= 33,
+                navigationTintAlpha = 0.72f,
+                fineTuning = TeakMaterialFineTuning.Default,
+            )
+        }
         CompositionLocalProvider(
             LocalBarBackdrop provides barBackdrop,
             LocalBottomBarBackdrop provides bottomBarBackdrop,
+            LocalTeakMaterialSpec provides teakMaterialSpec,
         ) {
         Box(Modifier.fillMaxSize().background(p.bg)) {
             MiuixDetailHost(
@@ -308,17 +320,17 @@ fun DictApp(viewModel: MainViewModel) {
                                                         it.id in state.selectedFileIds && it.hasOutput
                                                     }
                                                     val actions = listOf(
-                                                        LibraryBatchAction(
+                                                        TeakBatchAction(
                                                             key = "all",
                                                             label = if (allSelected) "取消全选" else "全选",
                                                             enabled = selectableIds.isNotEmpty(),
                                                         ),
-                                                        LibraryBatchAction("export", "导出", enabled = canExport),
-                                                        LibraryBatchAction(
+                                                        TeakBatchAction("export", "导出", enabled = canExport),
+                                                        TeakBatchAction(
                                                             "delete", "删除",
                                                             enabled = state.selectedFileIds.isNotEmpty(), danger = true,
                                                         ),
-                                                        LibraryBatchAction("cancel", "取消"),
+                                                        TeakBatchAction("cancel", "取消"),
                                                     )
                                                     Box(Modifier.fillMaxWidth()) {
                                                         if (!state.selectionMode) {
@@ -331,11 +343,15 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 )
                                                             }
                                                         }
-                                                        LibraryBatchActionBar(
+                                                        TeakBatchActionBar(
                                                             visible = state.selectionMode,
                                                             actions = actions,
                                                             selectedCount = state.selectedFileIds.size,
-                                                            modifier = Modifier.align(Alignment.BottomEnd),
+                                                            backdrop = bottomBarBackdrop?.rawBackdrop,
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .navigationBarsPadding()
+                                                                .padding(end = 16.dp, bottom = 14.dp),
                                                             onAction = { action ->
                                                                 when (action.key) {
                                                                     "all" -> if (allSelected) viewModel.clearFileSelection()

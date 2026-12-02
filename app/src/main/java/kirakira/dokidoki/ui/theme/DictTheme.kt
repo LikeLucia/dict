@@ -1,5 +1,8 @@
 package kirakira.dokidoki.ui.theme
 
+import androidx.compose.material3.MaterialTheme as Material3Theme
+import androidx.compose.material3.darkColorScheme as Material3DarkColorScheme
+import androidx.compose.material3.lightColorScheme as Material3LightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -90,6 +93,33 @@ object DictTheme {
 @Composable
 fun DictTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
     val p = if (darkTheme) DarkPalette else LightPalette
+    val materialColors = remember(darkTheme) {
+        if (darkTheme) {
+            Material3DarkColorScheme(
+                primary = p.accent,
+                onPrimary = p.onAccent,
+                background = p.bg,
+                onBackground = p.text,
+                surface = p.card,
+                onSurface = p.text,
+                surfaceVariant = p.card2,
+                onSurfaceVariant = p.text2,
+                outline = p.divider,
+            )
+        } else {
+            Material3LightColorScheme(
+                primary = p.accent,
+                onPrimary = p.onAccent,
+                background = p.bg,
+                onBackground = p.text,
+                surface = p.card,
+                onSurface = p.text,
+                surfaceVariant = p.card2,
+                onSurfaceVariant = p.text2,
+                outline = p.divider,
+            )
+        }
+    }
     val colors = remember(darkTheme) {
         if (darkTheme) {
             darkColorScheme(
@@ -135,7 +165,9 @@ fun DictTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
             )
         }
     }
-    MiuixTheme(colors = colors) {
-        CompositionLocalProvider(LocalDictPalette provides p, content = content)
+    Material3Theme(colorScheme = materialColors) {
+        MiuixTheme(colors = colors) {
+            CompositionLocalProvider(LocalDictPalette provides p, content = content)
+        }
     }
 }

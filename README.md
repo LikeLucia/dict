@@ -8,7 +8,7 @@
 
 [![Release](https://img.shields.io/github/v/release/LikeLucia/dict?style=flat-square)](https://github.com/LikeLucia/dict/releases/latest)
 [![Build](https://github.com/LikeLucia/dict/actions/workflows/Android-APK.yml/badge.svg)](https://github.com/LikeLucia/dict/actions/workflows/Android-APK.yml)
-[![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#下载)
+[![Android](https://img.shields.io/badge/Android-13.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#下载)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-607D8B?style=flat-square)](LICENSE)
 
 [下载](https://github.com/LikeLucia/dict/releases/latest) · [构建说明](#构建) · [开放源代码许可](app/src/main/assets/THIRD_PARTY_NOTICES.md)
@@ -19,7 +19,7 @@
 
 ## 下载
 
-从 [Releases](https://github.com/LikeLucia/dict/releases/latest) 下载最新 APK。支持 **Android 7.0 及以上的 ARM64 设备**。
+从 [Releases](https://github.com/LikeLucia/dict/releases/latest) 下载最新 APK。支持 **Android 13.0（API 33）及以上的 ARM64 设备**。
 
 - 包名：`kirakira.dokidoki`。版本号记录在 `version.properties`，正式版本使用三段式 `MAJOR.MINOR.PATCH`。
 - 每个正式版本由 GitHub Actions 自动构建；Release 签名由仓库 Secrets 提供。
@@ -63,7 +63,7 @@
 
 ## 构建
 
-环境要求：JDK 17、Android SDK Platform 37.2、Build-Tools 37.0.0。在项目根目录创建 `local.properties` 并配置 `sdk.dir`。
+环境要求：JDK 21、Android SDK Platform 37.2、Build-Tools 37.0.0。在项目根目录创建 `local.properties` 并配置 `sdk.dir`。
 
 ```bash
 ./gradlew :app:assembleDebug

@@ -19,3 +19,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "dict"
 include(":app")
+include(":TeakUI")
