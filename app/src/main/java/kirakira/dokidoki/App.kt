@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +80,6 @@ import kirakira.dokidoki.ui.screens.HomeScreen
 import kirakira.dokidoki.ui.screens.LibScreen
 import kirakira.dokidoki.ui.screens.ReportScreen
 import kirakira.dokidoki.ui.screens.SourceLicenseScreen
-import kirakira.dokidoki.ui.screens.SettingsMenu
 import kirakira.dokidoki.ui.screens.SettingsScreen
 import kirakira.dokidoki.ui.theme.DictTheme
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -174,11 +172,6 @@ fun DictApp(viewModel: MainViewModel) {
             if (spec.animateExit) dropdownVisible = false else {
                 dropdownVisible = false
                 dropdown = null
-            }
-        }
-        val currentMenu by remember {
-            derivedStateOf {
-                if (!dropdownVisible) null else dropdown?.key?.let { key -> SettingsMenu.entries.firstOrNull { it.name == key } }
             }
         }
         var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -385,29 +378,12 @@ fun DictApp(viewModel: MainViewModel) {
 
                                                     else -> SettingsScreen(
                                                         state = state,
-                                                        openedMenu = currentMenu,
-                                                        onOpenMenu = { menu, anchor ->
-                                                            val (items, selected) = when (menu) {
-                                                                SettingsMenu.THEME -> ThemeMode.entries.map { it.label } to state.themeMode.ordinal
-                                                                SettingsMenu.AUX_TYPE -> AuxType.entries.map { it.label } to state.auxType.ordinal
-                                                                SettingsMenu.TONE -> ToneMode.entries.map { it.label } to state.tone.ordinal
-                                                                SettingsMenu.INPUT_ENCODING -> InputEncoding.entries.map { it.label } to state.inputEncoding.ordinal
-                                                                SettingsMenu.EXPORT_CONFLICT -> ExportConflictMode.entries.map { it.label } to state.exportConflictMode.ordinal
-                                                                SettingsMenu.MULTI_FILE_EXPORT -> MultiFileExportMode.entries.map { it.label } to state.multiFileExportMode.ordinal
-                                                            }
-                                                            showDropdown(DropdownSpec(
-                                                                anchor = anchor,
-                                                                items = items,
-                                                                selectedIndex = selected,
-                                                                key = menu.name,
-                                                                 animateExit = true,
-                                                                alignToAnchorRight = true,
-                                                                endInset = 20.dp,
-                                                                verticalInset = 6.dp,
-                                                            ))
-                                                        },
                                                         onSelectMode = viewModel::setProcessMode,
                                                         onSelectAux = viewModel::setAuxType,
+                                                        onSetTone = viewModel::setTone,
+                                                        onSetInputEncoding = viewModel::setInputEncoding,
+                                                        onSetExportConflictMode = viewModel::setExportConflictMode,
+                                                        onSetMultiFileExportMode = viewModel::setMultiFileExportMode,
                                                         onReplaceAux = viewModel::setReplaceAux,
                                                         onReplacePinyin = viewModel::setReplacePinyin,
                                                         onSetColumns = viewModel::setColumns,
@@ -479,20 +455,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                         } else {
                                                             ThemeSettingsScreen(
                                                                 state = state,
-                                                                openedMenu = currentMenu,
-                                                                onOpenMenu = { menu, anchor ->
-                                                                    showDropdown(DropdownSpec(
-                                                                        anchor = anchor,
-                                                                        items = ThemeMode.entries.map { it.label },
-                                                                        selectedIndex = state.themeMode.ordinal,
-                                                                        key = menu.name,
-                                                                         animateExit = true,
-                                                                        alignToAnchorRight = true,
-                                                                        endInset = 20.dp,
-                                                                        verticalInset = 6.dp,
-                                                                    ))
-                                                                },
-                                                                onBack = { themeSettingsOpen = false },
+                                                                        onBack = { themeSettingsOpen = false },
                                                                 onSelectTheme = viewModel::setThemeMode,
                                                                 onToggleBlur = viewModel::setBlurBars,
                                                             )
@@ -557,8 +520,6 @@ fun DictApp(viewModel: MainViewModel) {
                                 onSelect = { index ->
                                     dismissDropdown(spec)
                                     when (spec.key) {
-                                        "THEME" -> viewModel.setThemeMode(ThemeMode.entries[index])
-                                        "AUX_TYPE" -> viewModel.setAuxType(AuxType.entries[index])
                                         "REPORT_SORT" -> when {
                                             index == 0 -> viewModel.setReportSortDescending(false)
                                             index == 1 -> viewModel.setReportSortDescending(true)
@@ -571,10 +532,6 @@ fun DictApp(viewModel: MainViewModel) {
                                             else -> FileSortMode.entries.getOrNull(index - SORT_MENU_FIRST_MODE)
                                                 ?.let(viewModel::setSortMode)
                                         }
-                                        "TONE" -> viewModel.setTone(ToneMode.entries[index])
-                                        "INPUT_ENCODING" -> viewModel.setInputEncoding(InputEncoding.entries[index])
-                                        "EXPORT_CONFLICT" -> viewModel.setExportConflictMode(ExportConflictMode.entries[index])
-                                        "MULTI_FILE_EXPORT" -> viewModel.setMultiFileExportMode(MultiFileExportMode.entries[index])
                                     }
                                 },
                             )

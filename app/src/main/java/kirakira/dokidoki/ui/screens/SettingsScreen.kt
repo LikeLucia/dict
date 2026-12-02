@@ -1,5 +1,6 @@
 package kirakira.dokidoki.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -17,6 +18,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -42,20 +43,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kirakira.dokidoki.data.AuxType
 import kirakira.dokidoki.data.DictUiState
+import kirakira.dokidoki.data.ExportConflictMode
 import kirakira.dokidoki.data.InputEncoding
+import kirakira.dokidoki.data.MultiFileExportMode
 import kirakira.dokidoki.data.ProcessMode
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.data.ToneMode
 import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.components.DictTopBar
-import kirakira.dokidoki.ui.components.DropdownAnchor
-import kirakira.dokidoki.ui.components.captureDropdownAnchor
+import kirakira.dokidoki.ui.components.GlassDropdownArrow
+import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
 import kirakira.dokidoki.ui.theme.DictTheme
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -70,16 +74,22 @@ import top.yukonga.miuix.kmp.icon.symbol.Sort1
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 
 enum class SettingsMenu { THEME, AUX_TYPE, TONE, INPUT_ENCODING, EXPORT_CONFLICT, MULTI_FILE_EXPORT }
 
 @Composable
 fun SettingsScreen(
     state: DictUiState,
-    openedMenu: SettingsMenu?,
-    onOpenMenu: (SettingsMenu, Rect) -> Unit,
     onSelectMode: (ProcessMode) -> Unit,
     onSelectAux: (AuxType) -> Unit,
+    onSetTone: (ToneMode) -> Unit,
+    onSetInputEncoding: (InputEncoding) -> Unit,
+    onSetExportConflictMode: (ExportConflictMode) -> Unit,
+    onSetMultiFileExportMode: (MultiFileExportMode) -> Unit,
     onReplaceAux: (Boolean) -> Unit,
     onReplacePinyin: (Boolean) -> Unit,
     onSetColumns: (Int, Int) -> Unit,
@@ -92,15 +102,20 @@ fun SettingsScreen(
     bottomPadding: Dp = 150.dp,
 ) {
     val p = DictTheme.palette
-    val auxAnchor = remember { DropdownAnchor() }
-    val toneAnchor = remember { DropdownAnchor() }
-    val encodingAnchor = remember { DropdownAnchor() }
-    val exportConflictAnchor = remember { DropdownAnchor() }
-    val multiFileExportAnchor = remember { DropdownAnchor() }
+    var openedMenu by remember { mutableStateOf<SettingsMenu?>(null) }
+    val auxAnchor = rememberGlassPopupAnchor()
+    val toneAnchor = rememberGlassPopupAnchor()
+    val encodingAnchor = rememberGlassPopupAnchor()
+    val exportConflictAnchor = rememberGlassPopupAnchor()
+    val multiFileExportAnchor = rememberGlassPopupAnchor()
+    val backdrop = LocalBarBackdrop.current?.rawBackdrop
+    BackHandler(enabled = openedMenu != null) { openedMenu = null }
+    LaunchedEffect(state.selectedTab) { if (state.selectedTab != 3) openedMenu = null }
     val hapticFeedback = LocalHapticFeedback.current
     var columnsDialog by remember { mutableStateOf(false) }
     var weightDialog by remember { mutableStateOf(false) }
 
+    Box(Modifier.fillMaxSize()) {
     FixedTopScrollPage(modifier = modifier, bottomPadding = bottomPadding, topBar = { DictTopBar("设置") }) {
         Spacer(Modifier.height(16.dp))
 
@@ -156,10 +171,8 @@ fun SettingsScreen(
                     valueColor = p.accent,
                     holdDownState = openedMenu == SettingsMenu.AUX_TYPE,
                     useMiuixDropdownArrow = true,
-                    modifier = Modifier.captureDropdownAnchor(auxAnchor),
-                    onClick = {
-                        onOpenMenu(SettingsMenu.AUX_TYPE, auxAnchor.bounds())
-                    },
+                    dropdownAnchor = auxAnchor,
+                    onClick = { openedMenu = SettingsMenu.AUX_TYPE },
                 )
                 SettingsRow(
                     title = "辅助码分隔符",
@@ -199,10 +212,8 @@ fun SettingsScreen(
                     valueColor = p.accent,
                     holdDownState = openedMenu == SettingsMenu.TONE,
                     useMiuixDropdownArrow = true,
-                    modifier = Modifier.captureDropdownAnchor(toneAnchor),
-                    onClick = {
-                        onOpenMenu(SettingsMenu.TONE, toneAnchor.bounds())
-                    },
+                    dropdownAnchor = toneAnchor,
+                    onClick = { openedMenu = SettingsMenu.TONE },
                 )
                 SettingsRow(
                     title = "输出分隔符",
@@ -215,10 +226,8 @@ fun SettingsScreen(
                     valueColor = p.accent,
                     holdDownState = openedMenu == SettingsMenu.INPUT_ENCODING,
                     useMiuixDropdownArrow = true,
-                    modifier = Modifier.captureDropdownAnchor(encodingAnchor),
-                    onClick = {
-                        onOpenMenu(SettingsMenu.INPUT_ENCODING, encodingAnchor.bounds())
-                    },
+                    dropdownAnchor = encodingAnchor,
+                    onClick = { openedMenu = SettingsMenu.INPUT_ENCODING },
                 )
                 SettingsRow(
                     title = "词语列 / 拼音列",
@@ -253,14 +262,11 @@ fun SettingsScreen(
                     valueColor = p.accent,
                     holdDownState = openedMenu == SettingsMenu.EXPORT_CONFLICT,
                     useMiuixDropdownArrow = true,
-                    modifier = Modifier.captureDropdownAnchor(exportConflictAnchor),
-                    onClick = {
-                        onOpenMenu(SettingsMenu.EXPORT_CONFLICT, exportConflictAnchor.bounds())
-                    },
+                    dropdownAnchor = exportConflictAnchor,
+                    onClick = { openedMenu = SettingsMenu.EXPORT_CONFLICT },
                 )
                 BasicComponent(
                     title = "文件多选导出",
-                    modifier = Modifier.captureDropdownAnchor(multiFileExportAnchor),
                     insideMargin = PaddingValues(start = 10.dp, top = 14.dp, end = 16.dp, bottom = 14.dp),
                     holdDownState = openedMenu == SettingsMenu.MULTI_FILE_EXPORT,
                     role = Role.DropdownList,
@@ -273,11 +279,14 @@ fun SettingsScreen(
                             color = actionColor,
                             textAlign = TextAlign.End,
                         )
-                        DropdownArrowEndAction(actionColor = actionColor)
+                        GlassDropdownArrow(
+                            actionColor = actionColor,
+                            modifier = Modifier.glassPopupAnchor(multiFileExportAnchor, cornerRadius = 12.dp),
+                        )
                     },
                     onClick = {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.ContextClick)
-                        onOpenMenu(SettingsMenu.MULTI_FILE_EXPORT, multiFileExportAnchor.bounds())
+                        openedMenu = SettingsMenu.MULTI_FILE_EXPORT
                     },
                 )
             }
@@ -323,6 +332,43 @@ fun SettingsScreen(
             },
         )
     }
+
+    GlassIconDropdownMenu(
+        show = openedMenu == SettingsMenu.AUX_TYPE,
+        onDismissRequest = { openedMenu = null }, anchor = auxAnchor,
+        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+        entries = glassSettingsEntries(AuxType.entries.map { it.label }, state.auxType.ordinal) { onSelectAux(AuxType.entries[it]) },
+        backdrop = backdrop, collapseOnSelection = true,
+    )
+    GlassIconDropdownMenu(
+        show = openedMenu == SettingsMenu.TONE,
+        onDismissRequest = { openedMenu = null }, anchor = toneAnchor,
+        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+        entries = glassSettingsEntries(ToneMode.entries.map { it.label }, state.tone.ordinal) { onSetTone(ToneMode.entries[it]) },
+        backdrop = backdrop, collapseOnSelection = true,
+    )
+    GlassIconDropdownMenu(
+        show = openedMenu == SettingsMenu.INPUT_ENCODING,
+        onDismissRequest = { openedMenu = null }, anchor = encodingAnchor,
+        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+        entries = glassSettingsEntries(InputEncoding.entries.map { it.label }, state.inputEncoding.ordinal) { onSetInputEncoding(InputEncoding.entries[it]) },
+        backdrop = backdrop, collapseOnSelection = true,
+    )
+    GlassIconDropdownMenu(
+        show = openedMenu == SettingsMenu.EXPORT_CONFLICT,
+        onDismissRequest = { openedMenu = null }, anchor = exportConflictAnchor,
+        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+        entries = glassSettingsEntries(ExportConflictMode.entries.map { it.label }, state.exportConflictMode.ordinal) { onSetExportConflictMode(ExportConflictMode.entries[it]) },
+        backdrop = backdrop, collapseOnSelection = true,
+    )
+    GlassIconDropdownMenu(
+        show = openedMenu == SettingsMenu.MULTI_FILE_EXPORT,
+        onDismissRequest = { openedMenu = null }, anchor = multiFileExportAnchor,
+        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+        entries = glassSettingsEntries(MultiFileExportMode.entries.map { it.label }, state.multiFileExportMode.ordinal) { onSetMultiFileExportMode(MultiFileExportMode.entries[it]) },
+        backdrop = backdrop, collapseOnSelection = true,
+    )
+    }
 }
 
 @Composable
@@ -334,6 +380,7 @@ internal fun SettingsRow(
     holdDownState: Boolean = false,
     upDownArrow: Boolean = true,
     useMiuixDropdownArrow: Boolean = false,
+    dropdownAnchor: GlassPopupAnchor? = null,
     last: Boolean = false,
     miuixIndication: Boolean = false,
     modifier: Modifier = Modifier,
@@ -383,7 +430,10 @@ internal fun SettingsRow(
                 if (onClick != null) {
                     Spacer(Modifier.width(8.dp))
                     if (useMiuixDropdownArrow) {
-                        DropdownArrowEndAction(actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions)
+                        GlassDropdownArrow(
+                            actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            modifier = dropdownAnchor?.let { Modifier.glassPopupAnchor(it, cornerRadius = 12.dp) } ?: Modifier,
+                        )
                     } else {
                         Icon(
                             if (upDownArrow) MiuixIcons.Symbol.Sort1.toImageVector() else MiuixIcons.Symbol.ChevronForward.toImageVector(),

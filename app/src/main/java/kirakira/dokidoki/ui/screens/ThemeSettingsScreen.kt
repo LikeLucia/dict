@@ -1,28 +1,37 @@
 package kirakira.dokidoki.ui.screens
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.DictTopBar
-import kirakira.dokidoki.ui.components.DropdownAnchor
-import kirakira.dokidoki.ui.components.captureDropdownAnchor
+import kirakira.dokidoki.ui.components.GlassDropdownArrow
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.components.rememberBarBackdrop
 import kirakira.dokidoki.ui.theme.DictTheme
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 主题设置二级页：主题模式用下拉弹窗选择（与设置页其他下拉项同一套），
@@ -34,8 +43,6 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun ThemeSettingsScreen(
     state: DictUiState,
-    openedMenu: SettingsMenu?,
-    onOpenMenu: (SettingsMenu, Rect) -> Unit,
     onBack: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onToggleBlur: (Boolean) -> Unit,
@@ -43,14 +50,17 @@ fun ThemeSettingsScreen(
 ) {
     val p = DictTheme.palette
     val blurSupported = Build.VERSION.SDK_INT >= 33
-    val themeAnchor = remember { DropdownAnchor() }
+    val themeAnchor = rememberGlassPopupAnchor()
+    var themeMenuOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = themeMenuOpen) { themeMenuOpen = false }
     // 主题设置是独立详情页，使用自己的采样层，避免底层设置页的内容混进顶栏玻璃。
     val pageBackdrop = rememberBarBackdrop(state.blurBars)
 
+    Box(Modifier.fillMaxSize()) {
     CompositionLocalProvider(LocalBarBackdrop provides pageBackdrop) {
     FixedTopScrollPage(
         modifier = modifier,
-        topBar = { DictTopBar("主题设置", onBack = onBack) },
+        topBar = { DictTopBar("主题设置", onBack = { themeMenuOpen = false; onBack() }) },
     ) {
         Spacer(Modifier.height(16.dp))
 
@@ -59,16 +69,16 @@ fun ThemeSettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
-                .height(52.dp)
-                .captureDropdownAnchor(themeAnchor),
+                .height(52.dp),
         ) {
             SettingsRow(
                 title = "主题模式",
                 value = state.themeMode.label,
-                holdDownState = openedMenu == SettingsMenu.THEME,
+                holdDownState = themeMenuOpen,
                 useMiuixDropdownArrow = true,
+                dropdownAnchor = themeAnchor,
                 last = true,
-                onClick = { onOpenMenu(SettingsMenu.THEME, themeAnchor.bounds()) },
+                onClick = { themeMenuOpen = true },
             )
         }
 
@@ -99,5 +109,21 @@ fun ThemeSettingsScreen(
             )
         }
     }
+    }
+    GlassIconDropdownMenu(
+        show = themeMenuOpen,
+        onDismissRequest = { themeMenuOpen = false },
+        anchor = themeAnchor,
+        anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+        entries = listOf(
+            DropdownEntry(
+                items = ThemeMode.entries.map { mode ->
+                    DropdownItem(text = mode.label, selected = state.themeMode == mode, onClick = { onSelectTheme(mode) })
+                },
+            ),
+        ),
+        backdrop = pageBackdrop.rawBackdrop,
+        collapseOnSelection = true,
+    )
     }
 }

@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +30,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.PathEffect
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.basic.DropdownDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ListPopupDefaults
 import top.yukonga.miuix.kmp.basic.PopupLayoutPosition
@@ -67,12 +70,28 @@ import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import kirakira.dokidoki.ui.theme.DictTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 import top.yukonga.miuix.kmp.basic.Scaffold
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+/** Miuix 标准下拉箭头；用作 GlassIconDropdownMenu 锚点时，仅箭头参与形变。 */
+@Composable
+fun GlassDropdownArrow(actionColor: Color, modifier: Modifier = Modifier) {
+    val colorFilter = remember(actionColor) { ColorFilter.tint(actionColor) }
+    Image(
+        modifier = modifier
+            .size(DropdownDefaults.ArrowSize.width, DropdownDefaults.ArrowSize.height)
+            .wrapContentSize(unbounded = true)
+            .size(width = 14.dp, height = 32.dp),
+        painter = rememberSymbolPainter(MiuixIcons.Symbol.CallOutMenu, weight = SymbolWeights.Light),
+        colorFilter = colorFilter,
+        contentDescription = null,
+    )
+}
 
 fun Modifier.dashedBorder(color: Color, width: Dp = 1.3.dp, radius: Dp = 20.dp, dash: Dp = 7.dp, gap: Dp = 5.dp): Modifier =
     drawWithCache {
