@@ -128,28 +128,40 @@ function __flypyCodes(character){
  return codes;
 }
 
+// 新生成的小鹤编码去掉空白并把 A–Z 转成小写；已有编码不改写。
+function __flypyLiteral(text){
+ return String(text).replace(/[\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g,'').replace(/[A-Z]/g,ch=>ch.toLowerCase());
+}
 // 返回 match / mismatch / ambiguous / unsupported；后两种不能当作未匹配而回退改写。
 function __alignFlypyCode(word,code){
  const units=segmentWord(word);
  if(!units.length||!units.some(unit=>unit.han)||!code)return 'mismatch';
  if(units.length>256||word.length>16384||code.length>16384)return 'unsupported';
- let positions=new Map([[0,1]]),work=0;
- for(let ui=0;ui<units.length;ui++){
-  const unit=units[ui],candidates=unit.han?__flypyCodes(unit.text):[unit.text],next=new Map();
-  if(!candidates.length)return 'unsupported';
-  for(const [offset,ways] of positions){
-   const ends=new Set();
-   for(const candidate of candidates){
-    if(++work>65536)return 'unsupported';
-    if(!code.startsWith(candidate,offset))continue;
-    ends.add(offset+candidate.length);
+ let work=0;
+ function matchLayout(compact){
+  let positions=new Map([[0,1]]);
+  for(let ui=0;ui<units.length;ui++){
+   const unit=units[ui],candidates=unit.han?__flypyCodes(unit.text):[compact?__flypyLiteral(unit.text):unit.text],next=new Map();
+   if(!candidates.length)return 'unsupported';
+   for(const [offset,ways] of positions){
+    const ends=new Set();
+    for(const candidate of candidates){
+     if(++work>65536)return 'unsupported';
+     if(!code.startsWith(candidate,offset))continue;
+     ends.add(offset+candidate.length);
+    }
+    for(const end of ends)next.set(end,Math.min(2,(next.get(end)||0)+ways));
    }
-   for(const end of ends)next.set(end,Math.min(2,(next.get(end)||0)+ways));
+   if(!next.size)return 'mismatch';positions=next;
   }
-  if(!next.size)return 'mismatch';positions=next;
+  const count=positions.get(code.length)||0;
+  return count===1?'match':count>1?'ambiguous':'mismatch';
  }
- const count=positions.get(code.length)||0;
- return count===1?'match':count>1?'ambiguous':'mismatch';
+ const results=[matchLayout(false)];
+ if(units.some(unit=>!unit.han&&__flypyLiteral(unit.text)!==unit.text))results.push(matchLayout(true));
+ if(results.includes('unsupported'))return 'unsupported';
+ if(results.includes('ambiguous'))return 'ambiguous';
+ return results.includes('match')?'match':'mismatch';
 }
 function generateFlypyCodeData(word){
  const units=segmentWord(word);
@@ -165,7 +177,7 @@ function generateFlypyCodeData(word){
    const readings=__flypyReadingCandidates(unit.text);
    selectedReadings[i]=readings.find(reading=>__flypySyllable(reading).includes(code))||'';
   }else{
-   output+=unit.text;
+   output+=__flypyLiteral(unit.text);
   }
  }
  return output?{code:output,units:units,selectedReadings:selectedReadings,codesByUnit:codesByUnit}:null;
@@ -411,7 +423,7 @@ function __detectSpecialFormatColumns(example,tokenSeparator,auxiliarySeparator,
  const words=[];
  for(let w=0;w<fields.length;w++){
   const word=fields[w].replace(/^\uFEFF/,'');
-  if(Array.from(word).some(isHan)&&isValidWord(word))words.push({w,word});
+  if(Array.from(word).some(isHan)&&isValidWord(alignFlypy?__flypyLiteral(word):word))words.push({w,word});
  }
  const matches=[];
  for(const candidate of words){
@@ -473,31 +485,24 @@ function noteSpecialPolyphonic(st,word,code,fmt){
 }
 function noteSpecialFlypy(st,word,data){
  if(!data)return;
- const units=data.units;
- if(units.length<2||!units.some(unit=>unit.han&&isPolyphonicChar(unit.text)))return;
- const hits=units.filter(unit=>unit.han&&isPolyphonicChar(unit.text)).map(unit=>unit.text);
- const unique=[...new Set(hits)],readings=[],display=[];
+ const units=data.units,hits=[],readings=[],display=[];
  let hanIndex=0;
  for(let ui=0;ui<units.length;ui++){
-  const unit=units[ui];
-  if(!unit.han)continue;
-  const used=data.selectedReadings[ui]||'',usedCode=data.codesByUnit[ui]||'';
-  if(isPolyphonicChar(unit.text)){
-   const all=Object.keys(__ziWeights[unit.text]||{}),usedCanonical=canonicalReading(used),others=[],replacementValues={},unavailableOthers=[];
-   if(used&&usedCode)replacementValues[used]=usedCode;
-   for(const candidate of all){
-    if(canonicalReading(candidate)===usedCanonical)continue;
-    const code=__flypySyllable(candidate)[0];
-    if(!code||code===usedCode){unavailableOthers.push(candidate);continue}
-    others.push(candidate);replacementValues[candidate]=code;
-   }
-   readings.push({character:unit.text,index:hanIndex,used:used,others:others,toneUnspecified:false,replacementValues:replacementValues,unavailableOthers:unavailableOthers});
+  const unit=units[ui];if(!unit.han)continue;
+  const usedCode=data.codesByUnit[ui]||'';
+  const others=__flypyCodes(unit.text).filter(code=>code!==usedCode);
+  if(usedCode&&others.length){
+   const replacementValues={};
+   for(const code of [usedCode,...others])replacementValues[code]=code;
+   hits.push(unit.text);
+   readings.push({character:unit.text,index:hanIndex,used:usedCode,others:others,toneUnspecified:false,replacementValues:replacementValues,unavailableOthers:[]});
   }
-  display.push(used?canonicalReading(used):unit.text);hanIndex++;
+  display.push(usedCode);hanIndex++;
  }
  if(!readings.length)return;
+ const unique=[...new Set(hits)];
  st.polyphonic=(st.polyphonic||0)+1;
- st.polyphonicSamples.push('第 '+st.no+' 行 多音字：'+word+'（'+unique.join('、')+'）');
+ st.polyphonicSamples.push('第 '+st.no+' 行 小鹤双拼：'+word+'（'+unique.join('、')+'）');
  st.polyphonicDetails.push({line:st.no,word:word,characters:unique,pinyin:display.join(' '),readings:readings});
 }
 function specialConvertLine(raw,st){

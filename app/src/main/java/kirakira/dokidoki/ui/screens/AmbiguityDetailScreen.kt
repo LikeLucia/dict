@@ -96,6 +96,7 @@ fun AmbiguityDetailScreen(
     onLoadPage: suspend (String, Int, Int, String) -> AmbiguousDetailPage,
     /** 替换模式点读音时调用：把该读音写回输出文件对应行。返回是否成功。 */
     onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String, replacementValue: String?, expectedValue: String?, expectedWord: String?) -> Boolean,
+    alignFlypy: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     // 长按卡片进入替换模式：此时点读音是替换，而不是复制。
@@ -197,7 +198,7 @@ fun AmbiguityDetailScreen(
         modifier = modifier,
         topBar = {
             DictTopBar(
-                title = "多音字详情",
+                title = if (alignFlypy) "小鹤双拼详情" else "多音字详情",
                 onBack = onBack,
                 badge = group.entryCount.toString() + " 行",
                 searchActive = searchVisible,
@@ -211,7 +212,7 @@ fun AmbiguityDetailScreen(
                         ) {
                             Column {
                                 Spacer(Modifier.height(16.dp))
-                                SearchField(query, { query = it }, focusRequester)
+                                SearchField(query, { query = it }, focusRequester, alignFlypy)
                             }
                         }
                         AnimatedVisibility(
@@ -219,7 +220,7 @@ fun AmbiguityDetailScreen(
                             enter = fadeIn(tween(120)) + expandVertically(tween(170)),
                             exit = fadeOut(tween(90)) + shrinkVertically(tween(130)),
                         ) {
-                            ReplaceModeBar(onExit = { replaceMode = false })
+                            ReplaceModeBar(alignFlypy = alignFlypy, onExit = { replaceMode = false })
                         }
                     }
                 },
@@ -321,6 +322,7 @@ fun AmbiguityDetailScreen(
                                 entry,
                                 last = index == shown.lastIndex,
                                 replaceMode = replaceMode,
+                                alignFlypy = alignFlypy,
                                 onLongPress = { replaceMode = true },
                                 onReplaceReading = { line, index, reading, replacementValue, expectedValue, expectedWord ->
                                     val updated = onReplaceReading(line, index, reading, replacementValue, expectedValue, expectedWord)
@@ -563,6 +565,7 @@ private fun DetailEntryRow(
     entry: AmbiguousEntry,
     last: Boolean,
     replaceMode: Boolean,
+    alignFlypy: Boolean,
     onLongPress: () -> Unit,
     onReplaceReading: suspend (line: Int, syllableIndex: Int, reading: String, replacementValue: String?, expectedValue: String?, expectedWord: String?) -> Boolean,
     modifier: Modifier = Modifier,
@@ -583,15 +586,16 @@ private fun DetailEntryRow(
     }
     // 替换模式下点读音即替换；普通模式保持复制。
     fun handleReading(reading: String, syllableIndex: Int, replacementValue: String?, expectedValue: String?, expectedWord: String?) {
+        val displayValue = if (alignFlypy) replacementValue ?: reading else reading
         if (!replaceMode) {
-            copyDetailText(context, reading)
+            copyDetailText(context, displayValue)
             return
         }
         scope.launch {
             val ok = onReplaceReading(entry.line, syllableIndex, reading, replacementValue, expectedValue, expectedWord)
             Toast.makeText(
                 context,
-                if (ok) "已替换为 " + reading else "替换失败：该行没有可写入的输出",
+                if (ok) "已替换为 " + displayValue else "替换失败：该行没有可写入的输出",
                 Toast.LENGTH_SHORT,
             ).show()
         }
@@ -637,7 +641,7 @@ private fun DetailEntryRow(
             // 行号与多音字之间间距 6dp。
             Spacer(Modifier.width(6.dp))
             Text(
-                text = entry.message,
+                text = if (alignFlypy) entry.message.replaceFirst("多音字：", "小鹤双拼：") else entry.message,
                 modifier = Modifier.weight(1f),
                 fontSize = 12.sp,
                 color = colors.onBackground,
@@ -645,23 +649,34 @@ private fun DetailEntryRow(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
-        if (entry.pinyin.isNotBlank()) {
-            CopyableReading(
-                value = entry.pinyin,
-                label = "当前读音：" + entry.pinyin,
-                modifier = Modifier.padding(start = 16.dp),
-            )
-        } else {
-            Text(
-                text = "当前行未记录有效读音",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                fontSize = 10.5.sp,
-                color = colors.onBackgroundVariant,
-            )
+        if (!alignFlypy) {
+            if (entry.pinyin.isNotBlank()) {
+                CopyableReading(
+                    value = entry.pinyin,
+                    label = "当前读音：" + entry.pinyin,
+                    modifier = Modifier.padding(start = 16.dp),
+                )
+            } else {
+                Text(
+                    text = "当前行未记录有效读音",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    fontSize = 10.5.sp,
+                    color = colors.onBackgroundVariant,
+                )
+            }
         }
-        entry.readings.forEach { reading ->
+        entry.readings.forEach readingLoop@{ reading ->
+            val usedCode = reading.replacementValues[reading.used]
+            val choices = if (alignFlypy) {
+                reading.others.mapNotNull { other ->
+                    val code = reading.replacementValues[other]
+                    if (code != null && code.matches(Regex("[a-z]{2}")) && code != usedCode) other to code else null
+                }.distinctBy { it.second }
+            } else reading.others.map { it to it }
+            if (alignFlypy && choices.isEmpty()) return@readingLoop
             Text(
                 text = reading.character + when {
+                    alignFlypy -> " · 其他编码"
                     reading.used.isBlank() -> " · 可选读音"
                     reading.toneUnspecified -> " · 可选读音（原行未标声调）"
                     else -> " · 其他读音"
@@ -676,16 +691,16 @@ private fun DetailEntryRow(
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                reading.others.forEach { other ->
+                choices.forEach { (other, displayed) ->
                     CopyableReading(
-                        value = other,
+                        value = displayed,
                         onClick = if (replaceMode) ({
                             handleReading(other, reading.index, reading.replacementValues[other], reading.replacementValues[reading.used], entry.word.takeIf { it.isNotBlank() })
                         }) else null,
                     )
                 }
             }
-            if (reading.unavailableOthers.isNotEmpty()) {
+            if (!alignFlypy && reading.unavailableOthers.isNotEmpty()) {
                 Text(
                     text = "原编码无法区分：" + reading.unavailableOthers.joinToString("、"),
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp),
@@ -699,7 +714,7 @@ private fun DetailEntryRow(
 
 /** 替换模式提示条：说明当前点击行为，并提供退出入口。 */
 @Composable
-private fun ReplaceModeBar(onExit: () -> Unit) {
+private fun ReplaceModeBar(alignFlypy: Boolean, onExit: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     val indication = rememberMiuixIndication()
     Row(
@@ -707,7 +722,7 @@ private fun ReplaceModeBar(onExit: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "替换拼音模式 · 点读音即替换原有拼音",
+            if (alignFlypy) "替换编码模式 · 点编码即替换原有编码" else "替换拼音模式 · 点读音即替换原有拼音",
             modifier = Modifier.weight(1f),
             fontSize = 14.sp,
             color = colors.primary,
@@ -761,6 +776,7 @@ private fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     focusRequester: FocusRequester,
+    alignFlypy: Boolean,
 ) {
     val focusManager = LocalFocusManager.current
     val colors = MiuixTheme.colorScheme
@@ -774,7 +790,7 @@ private fun SearchField(
             borderColor = colors.primary,
         ),
         cornerRadius = 26.dp,
-        label = "搜行号 / 词语 / 读音",
+        label = if (alignFlypy) "搜行号 / 词语 / 编码" else "搜行号 / 词语 / 读音",
         useLabelAsPlaceholder = true,
         textStyle = MiuixTheme.textStyles.main.copy(fontSize = 14.sp),
         leadingIcon = {

@@ -258,7 +258,7 @@ internal object OutputLinePatcher {
         val updated = if (alignFlypy) {
             val targetCode = replacementValue?.takeIf { it.matches(Regex("[a-z]{2}")) } ?: return null
             val expectedCode = expectedValue?.takeIf { it.matches(Regex("[a-z]{2}")) } ?: return null
-            val offset = flypyOffset(word, syllableIndex) ?: return null
+            val offset = flypyOffset(word, code, syllableIndex) ?: return null
             if (offset + 2 > code.length || code.substring(offset, offset + 2) != expectedCode) return null
             if (targetCode == expectedCode) return null
             code.substring(0, offset) + targetCode + code.substring(offset + 2)
@@ -311,22 +311,41 @@ internal object OutputLinePatcher {
         return spans
     }
 
-    private fun flypyOffset(word: String, hanIndex: Int): Int? {
+    private fun normalizeFlypyLiteral(text: String): String = text
+        // 与引擎 __flypyLiteral 使用同一空白集合，且只转换 ASCII 大写字母。
+        .replace(Regex("[\\t-\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"), "")
+        .map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
+
+    private fun flypyOffset(word: String, code: String, hanIndex: Int): Int? {
         if (hanIndex < 0) return null
-        var offset = 0
-        var currentHan = 0
-        var index = 0
-        while (index < word.length) {
-            val codePoint = Character.codePointAt(word, index)
-            val width = Character.charCount(codePoint)
-            if (isHan(codePoint)) {
-                if (currentHan == hanIndex) return offset
-                currentHan++
-                offset += 2
-            } else offset += width
-            index += width
-        }
-        return null
+        // 兼容旧输出的原字面段与新输出的紧凑小写段；必须整列结构吻合且偏移唯一。
+        val offsets = listOf(false, true).mapNotNull { compact ->
+            var offset = 0
+            var currentHan = 0
+            var target: Int? = null
+            var index = 0
+            while (index < word.length) {
+                val codePoint = Character.codePointAt(word, index)
+                if (isHan(codePoint)) {
+                    if (offset + 2 > code.length || !code.substring(offset, offset + 2).all { it in 'a'..'z' }) return@mapNotNull null
+                    if (currentHan == hanIndex) target = offset
+                    currentHan++
+                    offset += 2
+                    index += Character.charCount(codePoint)
+                } else {
+                    val start = index
+                    while (index < word.length && !isHan(Character.codePointAt(word, index))) {
+                        index += Character.charCount(Character.codePointAt(word, index))
+                    }
+                    val original = word.substring(start, index)
+                    val literal = if (compact) normalizeFlypyLiteral(original) else original
+                    if (!code.startsWith(literal, offset)) return@mapNotNull null
+                    offset += literal.length
+                }
+            }
+            target?.takeIf { offset == code.length }
+        }.distinct()
+        return offsets.singleOrNull()
     }
 
     private fun isHan(codePoint: Int): Boolean =

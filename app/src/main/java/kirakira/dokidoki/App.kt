@@ -512,6 +512,7 @@ fun DictApp(viewModel: MainViewModel) {
                                             AmbiguityDetailScreen(
                                                 group = group,
                                                 isActive = detailVisible,
+                                                alignFlypy = state.files.firstOrNull { it.id == group.fileId }?.specialFormat?.alignFlypy == true,
                                                 onBack = { detailFileId = null },
                                                 onLoadPage = viewModel::readAmbiguousPage,
                                                 onReplaceReading = { line, index, reading, replacementValue, expectedValue, expectedWord ->
