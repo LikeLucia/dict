@@ -128,9 +128,9 @@ function __flypyCodes(character){
  return codes;
 }
 
-// 新生成的小鹤编码去掉空白并把 A–Z 转成小写；已有编码不改写。
+// 新生成的小鹤编码只保留汉字编码及 ASCII 字母/数字；已有编码不改写。
 function __flypyLiteral(text){
- return String(text).replace(/[\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g,'').replace(/[A-Z]/g,ch=>ch.toLowerCase());
+ return String(text).replace(/[\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g,'').replace(/[^A-Za-z0-9]/g,'').replace(/[A-Z]/g,ch=>ch.toLowerCase());
 }
 // 返回 match / mismatch / ambiguous / unsupported；后两种不能当作未匹配而回退改写。
 function __alignFlypyCode(word,code){
@@ -147,6 +147,7 @@ function __alignFlypyCode(word,code){
     const ends=new Set();
     for(const candidate of candidates){
      if(++work>65536)return 'unsupported';
+     if(!candidate&&!unit.han){ends.add(offset);continue;}
      if(!code.startsWith(candidate,offset))continue;
      ends.add(offset+candidate.length);
     }
@@ -383,7 +384,7 @@ function generateSyllables(word,st){
  return st.opt.specialFormat?readings.map(reading=>reading.toLowerCase()):readings;
 }
 function generateMixedCode(word,st,addAux,tokenSeparator=" "){
- const o=st.opt,units=segmentWord(word),parts=[];
+ const o=st.opt,units=segmentPinyinWord(word),parts=[];
  for(let i=0;i<units.length;i++){
   const u=units[i];
   if(u.han){
@@ -392,8 +393,8 @@ function generateMixedCode(word,st,addAux,tokenSeparator=" "){
    if(addAux){if(!o.table.has(u.text)||!validAux(o.table.get(u.text))){st.missing.add(u.text);return null}part+=o.aux+o.table.get(u.text)}
    parts.push(part);
   }else{
-   const literal=u.text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-   if(literal)literal.split(' ').forEach(function(x){if(x)parts.push(x)});
+   const literal=u.text.replace(/[A-Z]/g,ch=>ch.toLowerCase());
+   if(literal)parts.push(literal);
   }
  }
  return parts.join(tokenSeparator);
@@ -423,7 +424,7 @@ function __detectSpecialFormatColumns(example,tokenSeparator,auxiliarySeparator,
  const words=[];
  for(let w=0;w<fields.length;w++){
   const word=fields[w].replace(/^\uFEFF/,'');
-  if(Array.from(word).some(isHan)&&isValidWord(alignFlypy?__flypyLiteral(word):word))words.push({w,word});
+  if(Array.from(word).some(isHan)&&isValidWord(word))words.push({w,word});
  }
  const matches=[];
  for(const candidate of words){
@@ -455,7 +456,7 @@ function __formatSpecialReading(reading,toneType){
  return value;
 }
 function noteSpecialPolyphonic(st,word,code,fmt){
- const units=segmentWord(word);
+ const units=segmentPinyinWord(word);
  if(units.length<2||!units.some(unit=>unit.han&&isPolyphonicChar(unit.text)))return;
  const tokenSeparator=String(fmt.pinyinSeparator||''),auxiliarySeparator=String(fmt.auxiliarySeparator||'');
  const mixed=analyzeMixedCode(word,code,{...st.opt,aux:auxiliarySeparator},tokenSeparator);
@@ -845,7 +846,8 @@ function isMixedWord(word){
  if(!foreign)return false;
  return a.some(isHan);
 }
-function isValidWord(word){var a=Array.from(word);return a.length>0&&(a.every(isHan)||isMixedWord(word));}
+function isPinyinLiteralChar(c){return /^[A-Za-z0-9]$/.test(c);}
+function isValidWord(word){var a=Array.from(word);return a.length>0&&a.some(isHan)&&a.some(function(c){return isHan(c)||isPinyinLiteralChar(c)});}
 // 把词条切成“汉字单字”和“非汉字连续段（数字单独成段）”。
 function segmentWord(word){
  var units=[],buf='',bufDigit=false;
@@ -862,9 +864,20 @@ function normalizeLiteral(s){
  var t=String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ü/g,'v');
  return t.replace(/[^a-z0-9]/g,'');
 }
+// 生成/匹配时只保留汉字、ASCII 英文字母和 ASCII 数字；其他词语字符跳过。
+function segmentPinyinWord(word){
+ var units=[],buf='';
+ function flush(){if(buf){units.push({text:buf,han:false,digit:/^[0-9]+$/.test(buf)});buf=''}}
+ for(var i=0;i<word.length;){
+  var cp=word.codePointAt(i),ch=String.fromCodePoint(cp);i+=ch.length;
+  if(isHan(ch)){flush();units.push({text:ch,han:true,digit:false});}
+  else if(isPinyinLiteralChar(ch))buf+=ch;
+ }
+ flush();return units;
+}
 // 为中英混排词条匹配“编码 token ↔ 汉字单字”。非汉字段只做字面匹配，不写辅助码。
 function analyzeMixedCode(word,code,opt,tokenDelimiter=null){
- var units=segmentWord(word);
+ var units=segmentPinyinWord(word);
  var matches=[],m;
  if(tokenDelimiter){
   if(/^\s+$/.test(tokenDelimiter)){

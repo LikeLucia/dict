@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -547,6 +548,8 @@ data class DropdownSpec(
     /** 在这些下标之前画一条分隔线，用于分组。 */
     val dividerBefore: Set<Int> = emptySet(),
     val key: String = "",
+    /** Keep this popup mounted through the Miuix exit transition. */
+    val animateExit: Boolean = false,
     val alignToAnchorRight: Boolean = false,
     val endInset: Dp = 0.dp,
     /** Positive overlaps the anchor row; negative leaves a gap. */
@@ -556,24 +559,40 @@ data class DropdownSpec(
 @Composable
 fun DropdownOverlay(
     spec: DropdownSpec,
+    visible: Boolean = true,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
+    onDismissFinished: (() -> Unit)? = null,
 ) {
     val p = DictTheme.palette
     val density = LocalDensity.current
     val fractionAnim = remember { Animatable(0f) }
     val alphaAnim = remember { Animatable(0f) }
     val dimAnim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        launch { fractionAnim.animateTo(1f, ListPopupDefaults.FractionAnimationSpec) }
-        launch { alphaAnim.animateTo(1f, ListPopupDefaults.AlphaEnterAnimationSpec) }
-        launch { dimAnim.animateTo(1f, ListPopupDefaults.DimEnterAnimationSpec) }
+    val currentOnDismissFinished by rememberUpdatedState(onDismissFinished)
+    LaunchedEffect(visible) {
+        if (visible) {
+            fractionAnim.snapTo(0f)
+            alphaAnim.snapTo(0f)
+            dimAnim.snapTo(0f)
+            launch { fractionAnim.animateTo(1f, ListPopupDefaults.FractionAnimationSpec) }
+            launch { alphaAnim.animateTo(1f, ListPopupDefaults.AlphaEnterAnimationSpec) }
+            launch { dimAnim.animateTo(1f, ListPopupDefaults.DimEnterAnimationSpec) }
+        } else {
+            launch { fractionAnim.animateTo(0f, ListPopupDefaults.FractionAnimationSpec) }
+            launch { dimAnim.animateTo(0f, ListPopupDefaults.DimExitAnimationSpec) }
+            alphaAnim.animateTo(0f, ListPopupDefaults.AlphaExitAnimationSpec)
+            fractionAnim.snapTo(0f)
+            dimAnim.snapTo(0f)
+            currentOnDismissFinished.value?.invoke()
+        }
     }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .drawBehind { drawRect(p.scrim.copy(alpha = p.scrim.alpha * dimAnim.value)) }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() },
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { if (visible) onDismiss() },
     ) {
         val panelWidth = 196.dp
         val dividerCount = spec.dividerBefore.count { it in 1..spec.items.lastIndex }
@@ -670,7 +689,7 @@ fun DropdownOverlay(
                             .clickable(
                                 interactionSource = itemInteraction,
                                 indication = null,
-                            ) { onSelect(index) }
+                            ) { if (visible) onSelect(index) }
                             .padding(top = topPad, bottom = bottomPad),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

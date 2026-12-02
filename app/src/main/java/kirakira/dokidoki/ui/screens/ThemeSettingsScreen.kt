@@ -66,6 +66,7 @@ fun ThemeSettingsScreen(
                 title = "主题模式",
                 value = state.themeMode.label,
                 holdDownState = openedMenu == SettingsMenu.THEME,
+                useMiuixDropdownArrow = true,
                 last = true,
                 onClick = { onOpenMenu(SettingsMenu.THEME, themeAnchor.bounds()) },
             )

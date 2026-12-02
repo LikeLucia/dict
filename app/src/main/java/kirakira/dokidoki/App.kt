@@ -165,9 +165,20 @@ fun DictApp(viewModel: MainViewModel) {
             controller.isAppearanceLightNavigationBars = !dark
         }
         var dropdown by remember { mutableStateOf<DropdownSpec?>(null) }
+        var dropdownVisible by remember { mutableStateOf(false) }
+        fun showDropdown(spec: DropdownSpec) {
+            dropdown = spec
+            dropdownVisible = true
+        }
+        fun dismissDropdown(spec: DropdownSpec) {
+            if (spec.animateExit) dropdownVisible = false else {
+                dropdownVisible = false
+                dropdown = null
+            }
+        }
         val currentMenu by remember {
             derivedStateOf {
-                dropdown?.key?.let { key -> SettingsMenu.entries.firstOrNull { it.name == key } }
+                if (!dropdownVisible) null else dropdown?.key?.let { key -> SettingsMenu.entries.firstOrNull { it.name == key } }
             }
         }
         var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -335,7 +346,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                         onOpenSortMenu = { anchor ->
                                                             // 前两项是排序方向，其后是三个排序依据；
                                                             // 方向与依据各自独立勾选，用分隔线隔开。
-                                                            dropdown = DropdownSpec(
+                                                            showDropdown(DropdownSpec(
                                                                 anchor = anchor,
                                                                 items = SORT_MENU_ITEMS,
                                                                 selectedIndex = 0,
@@ -345,7 +356,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 },
                                                                 dividerBefore = setOf(2),
                                                                 key = "SORT",
-                                                            )
+                                                            ))
                                                         },
                                                         bottomPadding = bottomPadding,
                                                     )
@@ -357,7 +368,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                         sortDescending = state.reportSortDescending,
                                                         onOpenFile = { group -> detailFileId = group.fileId },
                                                         onOpenSortMenu = { anchor ->
-                                                            dropdown = DropdownSpec(
+                                                            showDropdown(DropdownSpec(
                                                                 anchor = anchor,
                                                                 items = REPORT_SORT_ITEMS,
                                                                 selectedIndex = 0,
@@ -367,7 +378,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 },
                                                                 dividerBefore = setOf(2),
                                                                 key = "REPORT_SORT",
-                                                            )
+                                                            ))
                                                         },
                                                         bottomPadding = bottomPadding,
                                                     )
@@ -384,15 +395,16 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 SettingsMenu.EXPORT_CONFLICT -> ExportConflictMode.entries.map { it.label } to state.exportConflictMode.ordinal
                                                                 SettingsMenu.MULTI_FILE_EXPORT -> MultiFileExportMode.entries.map { it.label } to state.multiFileExportMode.ordinal
                                                             }
-                                                            dropdown = DropdownSpec(
+                                                            showDropdown(DropdownSpec(
                                                                 anchor = anchor,
                                                                 items = items,
                                                                 selectedIndex = selected,
                                                                 key = menu.name,
+                                                                 animateExit = true,
                                                                 alignToAnchorRight = true,
                                                                 endInset = 20.dp,
                                                                 verticalInset = 6.dp,
-                                                            )
+                                                            ))
                                                         },
                                                         onSelectMode = viewModel::setProcessMode,
                                                         onSelectAux = viewModel::setAuxType,
@@ -469,15 +481,16 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 state = state,
                                                                 openedMenu = currentMenu,
                                                                 onOpenMenu = { menu, anchor ->
-                                                                    dropdown = DropdownSpec(
+                                                                    showDropdown(DropdownSpec(
                                                                         anchor = anchor,
                                                                         items = ThemeMode.entries.map { it.label },
                                                                         selectedIndex = state.themeMode.ordinal,
                                                                         key = menu.name,
+                                                                         animateExit = true,
                                                                         alignToAnchorRight = true,
                                                                         endInset = 20.dp,
                                                                         verticalInset = 6.dp,
-                                                                    )
+                                                                    ))
                                                                 },
                                                                 onBack = { themeSettingsOpen = false },
                                                                 onSelectTheme = viewModel::setThemeMode,
@@ -536,11 +549,13 @@ fun DictApp(viewModel: MainViewModel) {
                         dropdown?.let { spec ->
                             DropdownOverlay(
                                 spec = spec,
-                                onDismiss = {
-                                    dropdown = null
+                                visible = dropdownVisible,
+                                onDismiss = { dismissDropdown(spec) },
+                                onDismissFinished = {
+                                    if (spec.animateExit && !dropdownVisible && dropdown === spec) dropdown = null
                                 },
                                 onSelect = { index ->
-                                    dropdown = null
+                                    dismissDropdown(spec)
                                     when (spec.key) {
                                         "THEME" -> viewModel.setThemeMode(ThemeMode.entries[index])
                                         "AUX_TYPE" -> viewModel.setAuxType(AuxType.entries[index])
@@ -561,7 +576,6 @@ fun DictApp(viewModel: MainViewModel) {
                                         "EXPORT_CONFLICT" -> viewModel.setExportConflictMode(ExportConflictMode.entries[index])
                                         "MULTI_FILE_EXPORT" -> viewModel.setMultiFileExportMode(MultiFileExportMode.entries[index])
                                     }
-                                    dropdown = null
                                 },
                             )
                         }
