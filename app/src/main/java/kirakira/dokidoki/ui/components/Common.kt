@@ -533,22 +533,17 @@ fun DictBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifie
             GlassNavigationItem(MiuixIcons.Symbol.Settings.toImageVector(), "设置"),
         )
     }
-    // 宽度由图标/标签内容的最小内在宽度决定，并在可用宽度内居中；
-    // 系统安全区、胶囊高度、均分指示器与手势仍交给 Miuix 处理。
-    Box(
-        modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
-    ) {
-        GlassNavigationBar(
-            items = items,
-            selectedIndex = selectedIndex,
-            onSelect = onSelect,
-            backdrop = LocalBottomBarBackdrop.current?.rawBackdrop,
-            modifier = Modifier
-                .width(IntrinsicSize.Min)
-                .padding(horizontal = 24.dp),
-        )
-    }
+    // Use the bounded available width instead of intrinsic measurement: Miuix's
+    // custom navigation layout can report an unrepresentable intrinsic width on some devices.
+    GlassNavigationBar(
+        items = items,
+        selectedIndex = selectedIndex,
+        onSelect = onSelect,
+        backdrop = LocalBottomBarBackdrop.current?.rawBackdrop,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+    )
 }
 
 /** Keep live layout coordinates; compute clipped root bounds only when opening the menu. */
