@@ -9,3 +9,5 @@
 - `src/main/kotlin/com/aritxonly/teak/common/navigation/TeakMorphMenu.kt`：Miuix 0.9.5-rc03 的 `GlassTransformPopup` 不再接受 `onExitFinished` / `fadeShadowOnDismiss` 参数，因此删除这两个传参；退场卸载仍由 `TeakMorphMenuRegistry` 原有的延时逻辑控制。该组件不在词库多选操作条链路上。
 
 其余源码未改动。完整来源与第三方许可见 `docs/PROVENANCE.md`、`docs/CREDITS.md` 和 `LICENSE`。
+
+上游 bdFun 根目录的 `THIRD_PARTY_NOTICES.md` 也按原文保留在本目录，作为 TeakUI 导入时的来源与许可证声明快照；其中涉及 bdFun 其他模块的条目不表示这些模块被本项目导入。
