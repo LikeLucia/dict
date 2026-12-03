@@ -61,6 +61,7 @@ import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.ConvertFile
@@ -286,19 +287,24 @@ private fun PolyphonicCard(
                                     .padding(horizontal = 6.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    sortMode.label + if (sortDescending) " ↓" else " ↑",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.primary,
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Icon(
-                                    MiuixIcons.Symbol.Sort1.toImageVector(),
-                                    contentDescription = "排序",
-                                    modifier = Modifier.size(12.dp),
-                                    tint = colors.primary,
-                                )
+                                Row(
+                                    modifier = Modifier.glassPopupAnchorContent(sortAnchor),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        sortMode.label + if (sortDescending) " ↓" else " ↑",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.primary,
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Icon(
+                                        MiuixIcons.Symbol.Sort1.toImageVector(),
+                                        contentDescription = "排序",
+                                        modifier = Modifier.size(12.dp),
+                                        tint = colors.primary,
+                                    )
+                                }
                             }
                         }
                     },

@@ -80,6 +80,7 @@ import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Ok
@@ -230,7 +231,7 @@ fun LibScreen(
                         Icon(
                             MiuixIcons.Symbol.More.toImageVector(weight = SymbolWeights.Regular),
                             contentDescription = "排序",
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(28.dp).glassPopupAnchorContent(sortMenuAnchor),
                             tint = p.text,
                         )
                     }

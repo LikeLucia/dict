@@ -45,7 +45,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.symbol.toImageVector
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
 fun SpecialFormatsScreen(
@@ -85,7 +85,7 @@ fun SpecialFormatsScreen(
         }
     }
     deleteTarget?.let { format ->
-        OverlayDialog(
+        WindowDialog(
             show = true,
             title = "删除自定义格式",
             summary = "确定删除“${format.name}”？未开始处理和排队中的关联文件将按常规格式处理；已完成文件保留格式快照，当前处理中的任务继续使用原配置。",
