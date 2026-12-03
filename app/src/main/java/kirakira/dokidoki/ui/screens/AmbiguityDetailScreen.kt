@@ -719,6 +719,7 @@ private fun DetailEntryRow(
                 choices.forEach { (other, displayed) ->
                     CopyableReading(
                         value = displayed,
+                        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp),
                         onClick = if (replaceMode) ({
                             handleReading(other, reading.index, reading.replacementValues[other], reading.replacementValues[reading.used], entry.word.takeIf { it.isNotBlank() })
                         }) else null,
