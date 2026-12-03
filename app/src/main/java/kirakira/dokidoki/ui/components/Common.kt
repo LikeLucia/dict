@@ -360,7 +360,7 @@ fun DictTopBar(
                             MiuixIcons.Symbol.Search.toImageVector(),
                             contentDescription = if (searchActive) "关闭搜索" else "搜索",
                             modifier = Modifier.size(actionIconSize),
-                            tint = Color.Black,
+                            tint = if (p.isDark) Color.White else Color.Black,
                         )
                     }
                 }

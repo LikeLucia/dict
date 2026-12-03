@@ -45,6 +45,7 @@ import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.components.IconBubble
 import kirakira.dokidoki.ui.components.rememberMiuixIndication
+import kirakira.dokidoki.ui.theme.DictTheme
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
@@ -298,7 +299,7 @@ private fun PolyphonicCard(
                             Icon(
                                 MiuixIcons.Symbol.Search.toImageVector(),
                                 contentDescription = "搜索文件",
-                                tint = Color.Black,
+                                tint = if (DictTheme.palette.isDark) Color.White else Color.Black,
                                 modifier = Modifier.clip(CircleShape)
                                     .clickable(interactionSource = null, indication = indication) { searchVisible = true }
                                     .size(32.dp).padding(8.dp),
@@ -353,7 +354,7 @@ private fun PolyphonicCard(
                                 MiuixIcons.Symbol.Search.toImageVector(),
                                 contentDescription = null,
                                 modifier = Modifier.padding(start = 16.dp, end = 10.dp).size(17.dp),
-                                tint = Color.Black,
+                                tint = if (DictTheme.palette.isDark) Color.White else Color.Black,
                             )
                         },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
