@@ -796,7 +796,7 @@ private fun SearchField(
                 MiuixIcons.Symbol.Search.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.padding(start = 16.dp, end = 10.dp).size(17.dp),
-                tint = Color.Black,
+                tint = if (DictTheme.palette.isDark) Color.White else Color.Black,
             )
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
