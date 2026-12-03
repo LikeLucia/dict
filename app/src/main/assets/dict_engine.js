@@ -217,11 +217,11 @@ function __matchesStandardSyllable(base){
 // 辅助码允许一字多码（如 momo / kirakira 的兼容码）：逗号分隔的多个两字母码。
 function validAux(code){return typeof code==='string'&&/^[a-z]{2}(?:,[a-z]{2})*$/i.test(code)}
 // 自动识别只接受完整音节，避免把 extra、note 等备注当作拼音列。
-function matchesCode(code,word,opt){
+function matchesCode(code,word,opt,allowApostrophe=false){
  const chars=Array.from(word),text=code.trim();
  if(!chars.length)return false;
  if(chars.every(c=>isHan(c))){
-  const tokens=text.split(/ +/).filter(Boolean);
+  const tokens=allowApostrophe?text.split(/[\s'’‘]+/).filter(Boolean):text.split(/ +/).filter(Boolean);
   return tokens.length===chars.length&&tokens.every(token=>__matchesStandardSyllable(token.split(opt.aux)[0]));
  }
  // 中英混排词条：只有汉字部分需要是完整音节，英文/数字段按字面保留。
@@ -237,7 +237,7 @@ function parseRow(raw,opt,w,codeColumns){
   for(const m of raw.matchAll(/\S+/g))spans.push([m.index,m.index+m[0].length]);
   const candidates=new Map(),field=i=>spans[i]?raw.slice(...spans[i]).replace(/^\uFEFF/,''):'';
   function add(p,end,word){
-   if(end>spans.length||!spans[p]||!spans[end-1]||!matchesCode(raw.slice(spans[p][0],spans[end-1][1]),word,opt))return;
+   if(end>spans.length||!spans[p]||!spans[end-1]||!matchesCode(raw.slice(spans[p][0],spans[end-1][1]),word,opt,opt.mode==='strip'))return;
    const grouped=[...spans.slice(0,p),[spans[p][0],spans[end-1][1]],...spans.slice(end)];candidates.set(JSON.stringify(grouped),grouped);
   }
   for(const p of new Set(codeColumns)){
@@ -245,7 +245,7 @@ function parseRow(raw,opt,w,codeColumns){
    if(p>w){
     const word=field(w),count=Array.from(word).length;let n=0;
     for(let end=p;end<spans.length;end++){
-     n+=field(end).split(/ +/).filter(Boolean).length;
+     n+=field(end).split(opt.mode==='strip'?/[\s'’‘]+/:/ +/).filter(Boolean).length;
      if(n===count){add(p,end+1,word);break}if(n>count)break;
     }
    }else{
@@ -266,7 +266,7 @@ function plainLayout(fields,opt){
  const p=opt.p;if(!Number.isInteger(p)||p<0)return null;
  const existing=p<fields.length?(fields[p]||''):'';
  // 用户显式指定的拼音列优先。若该列已有非拼音内容（如权重），在它前面插入空列，不能覆盖原值。
- if(existing.trim()!==''&&!matchesCode(existing,word,opt))return{input:fields,w:opt.w,p,has:true,insertAt:true};
+ if(existing.trim()!==''&&!matchesCode(existing,word,opt,opt.mode==='strip'))return{input:fields,w:opt.w,p,has:true,insertAt:true};
  return{input:fields,w:opt.w,p,has:true,insertAt:false};
 }
 function legacyConvertLine(raw,st,parsed=null){st.no++;const t=raw.replace(/^\uFEFF/,'').trim();if(st.phase==='start'){if(!t||t.startsWith('#'))return raw;if(t==='---'||/^%YAML\b/.test(t)){st.phase='header';return raw}st.phase='body'}if(st.phase==='header'){if(/^\.\.\.(?:\s+#.*)?$/.test(t)){headerColumns(st);st.phase='body';st.header=[]}else{st.header.push(raw);if(st.header.length>100000)throw Error('header 超过 100000 行且未闭合')}return raw}if(!t||t.startsWith('#'))return raw;
@@ -287,7 +287,7 @@ function stripAuxFromRow(raw,st,row,p){
  const spans=row.spans;if(!spans||!spans[p])return raw;
  const [a,b]=spans[p];const py=raw.slice(a,b);
  if(!py.trim())return raw;
- const out=py.replace(/[^ ]+/g,token=>token.split(st.opt.aux)[0]);
+ const out=py.replace(/[^\s'’‘]+/g,token=>token.split(st.opt.aux)[0]);
  if(out===py)return raw;
  st.auxStripped=(st.auxStripped||0)+1;
  return raw.slice(0,a)+out+raw.slice(b);
@@ -346,7 +346,7 @@ function defaultRimeLayout(fields,no,opt){
  }
  if(fields.length>3){
   const word=(fields[0]||'').replace(/^\uFEFF/,''),code=(fields[1]||'').trim();
-  const codeOK=code===''||matchesCode(fields[1]||'',word,opt);
+  const codeOK=code===''||matchesCode(fields[1]||'',word,opt,opt.mode==='strip');
   // 权重允许非数字占位（如部分 pro 词库的 6N/45N），原样保留，不能因此中断整本词库。
   if(codeOK)return{standard:true,w:0,p:1,has:true,preserveExtra:true};
   // Bad code is diagnosed per row below, irrespective of trailing columns.
@@ -604,16 +604,20 @@ function replaceMixedPinyinInRow(raw,st,row,w,p,addAux,replaceAux){
   const missing=mixed.units.filter(u=>u.han&&(!o.table.has(u.text)||!validAux(o.table.get(u.text))));
   if(missing.length){missing.forEach(u=>st.missing.add(u.text));return note(st,'缺辅助码',raw)}
  }
- let k=0;
+ let k=0,pinyinChanged=false;
  const out=py.replace(/[^ ]+/g,token=>{
   const ui=mixed.tokenToUnit[k++];if(ui<0)return token.toLowerCase();
-  const base=token.split(o.aux)[0],suffix=token.slice(base.length);
+  const base=token.split(o.aux)[0],suffix=token.slice(base.length),reading=readings[ui];
   let tail=suffix;
   if(suffix){if(replaceAux)tail=o.aux+o.table.get(mixed.units[ui].text);}
   else if(addAux)tail=o.aux+o.table.get(mixed.units[ui].text);
-  return readings[ui]+tail;
+  if(reading!==base)pinyinChanged=true;
+  return reading+tail;
  });
- st.coded++;st.pyReplaced=(st.pyReplaced||0)+1;st.pyAdded=(st.pyAdded||0)+1;if(addAux)st.auxAdded=(st.auxAdded||0)+1;
+ if(out===py)return raw;
+ st.coded++;
+ if(pinyinChanged){st.pyReplaced=(st.pyReplaced||0)+1;st.pyAdded=(st.pyAdded||0)+1;}
+ if(addAux)st.auxAdded=(st.auxAdded||0)+1;
  return raw.slice(0,a)+out+raw.slice(b);
 }
 function replacePinyinInRow(raw,st,row,w,p,addAux,replaceAux){
@@ -630,15 +634,19 @@ function replacePinyinInRow(raw,st,row,w,p,addAux,replaceAux){
  const [a,b]=spans[p],py=raw.slice(a,b),tokens=py.match(/[^ ]+/g)||[];
  if(tokens.length!==chars.length)return note(st,'字音数量不匹配',raw);
  if(tokens.some(x=>!validSyllable(x.split(o.aux)[0])))return note(st,'拼音列不合法',raw);
- let i=0;
+ let i=0,pinyinChanged=false;
  const out=py.replace(/[^ ]+/g,token=>{
-  const base=token.split(o.aux)[0],suffix=token.slice(base.length);
+  const index=i++,base=token.split(o.aux)[0],suffix=token.slice(base.length),reading=syll[index];
   let tail=suffix;
-  if(suffix){if(replaceAux)tail=o.aux+o.table.get(chars[i]);}
-  else if(addAux)tail=o.aux+o.table.get(chars[i]);
-  return syll[i++]+tail;
+  if(suffix){if(replaceAux)tail=o.aux+o.table.get(chars[index]);}
+  else if(addAux)tail=o.aux+o.table.get(chars[index]);
+  if(reading!==base)pinyinChanged=true;
+  return reading+tail;
  });
- st.coded++;st.pyReplaced=(st.pyReplaced||0)+1;st.pyAdded=(st.pyAdded||0)+1;if(addAux)st.auxAdded=(st.auxAdded||0)+1;
+ if(out===py)return raw;
+ st.coded++;
+ if(pinyinChanged){st.pyReplaced=(st.pyReplaced||0)+1;st.pyAdded=(st.pyAdded||0)+1;}
+ if(addAux)st.auxAdded=(st.auxAdded||0)+1;
  return raw.slice(0,a)+out+raw.slice(b);
 }
 function canonicalReading(reading){
@@ -730,7 +738,7 @@ function fillRowWeight(raw,st,layout,codeAdded=false){
    if(out.length)out[0]=out[0].replace(/^\uFEFF/,'');
    raw=(raw.startsWith('\uFEFF')?'\uFEFF':'')+out.join(outSep(st,raw));row=parseRow(raw,st.opt,layout.w,[layout.p]);
   }
-  if((row.fields[layout.p]||'').trim()&&!matchesCode(row.fields[layout.p],word,st.opt))return raw;
+  if((row.fields[layout.p]||'').trim()&&!matchesCode(row.fields[layout.p],word,st.opt,st.opt.mode==='strip'))return raw;
   // 纯文本没有 weight 声明：保留现存数字权重，否则在 text/code 后补列。
   if(row.fields.some((v,i)=>i!==layout.w&&i!==layout.p&&/^\d+(?:\.\d+)?(?:\s+#.*)?$/.test(v)))return raw;
   weight=Math.max(layout.w,layout.p)+1;

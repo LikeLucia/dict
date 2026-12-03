@@ -263,40 +263,113 @@ class ExportStore(private val context: Context) {
         }
         val uri = resolver.insert(collection, values) ?: error("无法创建下载文件")
         var newFileSaved = false
+        val backups = mutableListOf<DownloadBackup>()
         try {
             resolver.openOutputStream(uri, "w")?.use { out ->
                 writePayload(payload, out)
                 out.flush()
             } ?: error("无法写入下载目录")
 
-            // 先让新文件完整可见，再处理同名旧文件，避免旧文件先被删除后写入失败。
-            if (resolver.update(uri, ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }, null, null) <= 0) {
-                error("无法完成下载文件")
-            }
-            if (resolver.update(uri, ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)
-                }, null, null) <= 0) {
-                error("无法设置下载文件名")
-            }
-            newFileSaved = true
-            val failedOldCleanup = if (conflictMode == ExportConflictMode.OVERWRITE) {
-                existing[finalName].orEmpty().count { old ->
-                    runCatching { resolver.delete(old, null, null) > 0 }.getOrDefault(false).not()
+            val occupiedBackupNames = (existing.keys + tempName).toMutableSet()
+            if (conflictMode == ExportConflictMode.OVERWRITE) {
+                for (old in existing[finalName].orEmpty()) {
+                    val backupName = temporaryName(payload.name, occupiedBackupNames)
+                    occupiedBackupNames.add(backupName)
+                    backups += DownloadBackup(old, finalName, backupName)
+                    if (!setDownloadDisplayName(old, backupName)) error("无法确认旧同名文件已安全移开")
                 }
-            } else 0
-            val warning = failedOldCleanup.takeIf { it > 0 }?.let {
-                "新文件已保存；旧同名文件清理失败（" + it + " 个旧文件仍保留）"
             }
+            if (downloadNameExists(finalName)) error("Download 中仍有同名文件，未完成覆盖")
+            if (!setDownloadDisplayName(uri, finalName)) error("无法确认新文件使用目标文件名：$finalName")
+            if (queryDownloadEntry(uri)?.isPending != 1) error("无法确认新文件仍处于待发布状态")
+
+            resolver.update(uri, ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }, null, null)
+            val published = queryDownloadEntry(uri)
+            if (published == null || published.displayName != finalName ||
+                !isDownloadRoot(published.relativePath) || published.isPending != 0
+            ) error("无法确认 Download 文件已用目标名称完成保存：$finalName")
+            newFileSaved = true
+
+            val failedBackups = backups.filterNot { runCatching { deleteDownloadEntry(it.uri) }.getOrDefault(false) }
+            val warning = failedBackups.takeIf { it.isNotEmpty() }?.joinToString(
+                prefix = "新文件已保存；旧副本清理失败，备份仍保留：", separator = "、",
+            ) { backup -> runCatching { queryDownloadEntry(backup.uri)?.displayName }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: backup.backupName }
             return ExportWriteResult(finalName, Environment.DIRECTORY_DOWNLOADS, warning)
         } catch (t: Throwable) {
             if (!newFileSaved) {
-                runCatching { resolver.delete(uri, null, null) }
+                val rollbackProblems = mutableListOf<String>()
+                if (!runCatching { deleteDownloadEntry(uri) }.getOrDefault(false)) {
+                    val actualName = runCatching { queryDownloadEntry(uri)?.displayName }.getOrNull()
+                        ?.takeIf { it.isNotBlank() } ?: tempName
+                    rollbackProblems += "新文件 $actualName 未能清理"
+                    backups.forEach { rollbackProblems += "旧文件备份仍保留：${it.backupName}" }
+                } else {
+                    for (backup in backups.asReversed()) {
+                        if (!runCatching { setDownloadDisplayName(backup.uri, backup.originalName) }.getOrDefault(false)) {
+                            val actualName = runCatching { queryDownloadEntry(backup.uri)?.displayName }.getOrNull()
+                                ?.takeIf { it.isNotBlank() } ?: backup.backupName
+                            rollbackProblems += "旧文件还原失败，副本仍为：$actualName"
+                        }
+                    }
+                }
+                if (rollbackProblems.isNotEmpty()) throw IllegalStateException(
+                    (t.message ?: "Download 覆盖失败") + "；回滚未完成：" + rollbackProblems.joinToString("；"), t,
+                )
                 throw t
             }
             throw IllegalStateException("新文件已保存；后续旧文件清理失败：" + (t.message ?: "未知错误"), t)
         }
+    }
+
+    private data class DownloadBackup(val uri: Uri, val originalName: String, val backupName: String)
+    private data class DownloadEntry(val displayName: String, val relativePath: String, val isPending: Int)
+
+    private fun queryDownloadEntry(uri: Uri): DownloadEntry? = resolver.query(
+        uri,
+        arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING),
+        null, null, null,
+    )?.use { cursor ->
+        if (!cursor.moveToFirst()) return@use null
+        val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+        val pathIndex = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+        val pendingIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+        if (nameIndex < 0 || pathIndex < 0 || pendingIndex < 0 || cursor.isNull(nameIndex)) return@use null
+        DownloadEntry(cursor.getString(nameIndex), cursor.getString(pathIndex).orEmpty(), cursor.getInt(pendingIndex))
+    }
+
+    private fun isDownloadRoot(path: String): Boolean =
+        path.trimEnd('/').equals(Environment.DIRECTORY_DOWNLOADS, ignoreCase = true)
+
+    private fun setDownloadDisplayName(uri: Uri, name: String): Boolean {
+        val before = queryDownloadEntry(uri) ?: return false
+        if (!isDownloadRoot(before.relativePath)) return false
+        if (before.displayName != name) resolver.update(uri, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+        }, null, null)
+        val after = queryDownloadEntry(uri) ?: return false
+        return after.displayName == name && isDownloadRoot(after.relativePath)
+    }
+
+    private fun downloadNameExists(name: String): Boolean {
+        val projection = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH)
+        return resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+            val pathIndex = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+            if (nameIndex < 0 || pathIndex < 0) return@use true
+            while (cursor.moveToNext()) {
+                if (!cursor.isNull(nameIndex) && isDownloadRoot(cursor.getString(pathIndex).orEmpty()) &&
+                    cursor.getString(nameIndex).equals(name, ignoreCase = true)) return@use true
+            }
+            false
+        } ?: error("无法核对 Download 中的目标文件名")
+    }
+
+    private fun deleteDownloadEntry(uri: Uri): Boolean {
+        runCatching { resolver.delete(uri, null, null) }
+        return queryDownloadEntry(uri) == null
     }
 
     private fun temporaryName(name: String, existing: Collection<String>): String {
