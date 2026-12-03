@@ -706,7 +706,7 @@ private fun DetailEntryRow(
                     reading.toneUnspecified -> " · 可选读音（原行未标声调）"
                     else -> " · 其他读音"
                 },
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, top = 4.dp),
                 fontSize = 10.5.sp,
                 color = colors.onBackgroundVariant,
                 maxLines = 1,
