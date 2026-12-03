@@ -327,17 +327,22 @@ class ExportStore(private val context: Context) {
     private data class DownloadBackup(val uri: Uri, val originalName: String, val backupName: String)
     private data class DownloadEntry(val displayName: String, val relativePath: String, val isPending: Int)
 
-    private fun queryDownloadEntry(uri: Uri): DownloadEntry? = resolver.query(
-        uri,
-        arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING),
-        null, null, null,
-    )?.use { cursor ->
-        if (!cursor.moveToFirst()) return@use null
-        val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
-        val pathIndex = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
-        val pendingIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
-        if (nameIndex < 0 || pathIndex < 0 || pendingIndex < 0 || cursor.isNull(nameIndex)) return@use null
-        DownloadEntry(cursor.getString(nameIndex), cursor.getString(pathIndex).orEmpty(), cursor.getInt(pendingIndex))
+    private fun queryDownloadEntry(uri: Uri): DownloadEntry? {
+        val cursor = resolver.query(
+            uri,
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING),
+            null, null, null,
+        ) ?: error("无法核对 Download 文件状态")
+        return cursor.use {
+            if (!it.moveToFirst()) return@use null
+            val nameIndex = it.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+            val pathIndex = it.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+            val pendingIndex = it.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+            if (nameIndex < 0 || pathIndex < 0 || pendingIndex < 0 || it.isNull(nameIndex)) {
+                error("Download 文件状态缺少必要字段")
+            }
+            DownloadEntry(it.getString(nameIndex), it.getString(pathIndex).orEmpty(), it.getInt(pendingIndex))
+        }
     }
 
     private fun isDownloadRoot(path: String): Boolean =
