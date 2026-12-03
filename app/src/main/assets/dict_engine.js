@@ -399,15 +399,15 @@ function generateMixedCode(word,st,addAux,tokenSeparator=" "){
  }
  return parts.join(tokenSeparator);
 }
-function finishSpecialFields(fields,fmt){
+function finishSpecialFields(fields,fmt,codeAdded=false){
  const weight=String(fmt.weight||'').trim();
- if(weight&&/^[1-9]\d*$/.test(weight)){
+ // Only rows whose missing code was generated in this pass may receive a weight.
+ if(codeAdded&&weight&&/^[1-9]\d*$/.test(weight)){
   let at=2;while(at===Number(fmt.wordColumn)-1||at===Number(fmt.codeColumn)-1)at++;
-  // A configured weight must not create a value (or a new empty column) when the row has none.
-  if(at<fields.length){
-   const existing=fields[at].trim();
-   if(existing!==''&&!/^\d+(?:\.\d+)?(?:\s+#.*)?$/.test(existing))fields.push(weight);
-  }
+  while(fields.length<=at)fields.push('');
+  const existing=fields[at].trim();
+  if(existing==='')fields[at]=weight;
+  else if(!/^\d+(?:\.\d+)?(?:\s+#.*)?$/.test(existing))fields.push(weight);
  }
  return fields.join(String.fromCharCode(9));
 }
@@ -546,7 +546,7 @@ function specialConvertLine(raw,st){
   while(fields.length<=p)fields.push('');
   fields[p]=generated;st.coded++;st.pyAdded=(st.pyAdded||0)+1;if(addAux)st.auxAdded=(st.auxAdded||0)+1;
   if(alignFlypy)noteSpecialFlypy(st,word,flypyData);else noteSpecialPolyphonic(st,word,generated,fmt);
-  return finishSpecialFields(fields,fmt);
+  return finishSpecialFields(fields,fmt,true);
  }
  // 删辅不生成拼音、不读取码表，也不要求原音节可识别。
  if(mode==='strip'){
