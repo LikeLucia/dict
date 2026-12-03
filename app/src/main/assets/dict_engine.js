@@ -701,7 +701,7 @@ function fillRowWeight(raw,st,layout,codeAdded=false){
  // An existing numeric third column needs no weight edit, even when earlier checks would reject the row.
  if(typeof raw==='string'&&layout&&layout.has&&!layout.output&&!layout.rimeDefault&&layout.w===0&&layout.p===1){
   const first=raw.indexOf('\t'),second=first<0?-1:raw.indexOf('\t',first+1);
-  if(second>=0&&raw.indexOf('\t',second+1)<0&&/^\d+(?:\.\d+)?$/.test(raw.slice(second+1)))return raw;
+  if(second>=0&&raw.indexOf('\t',second+1)<0&&/^\d+(?:\.\d+)?(?:\s+#.*)?$/.test(raw.slice(second+1)))return raw;
  }
  let row=parseRow(raw,st.opt,layout.w,[layout.p]);if(row.ambiguous)return raw;
  const word=(row.fields[layout.w]||'').replace(/^\uFEFF/,'');
@@ -732,7 +732,7 @@ function fillRowWeight(raw,st,layout,codeAdded=false){
   }
   if((row.fields[layout.p]||'').trim()&&!matchesCode(row.fields[layout.p],word,st.opt))return raw;
   // 纯文本没有 weight 声明：保留现存数字权重，否则在 text/code 后补列。
-  if(row.fields.some((v,i)=>i!==layout.w&&i!==layout.p&&/^\d+(?:\.\d+)?$/.test(v)))return raw;
+  if(row.fields.some((v,i)=>i!==layout.w&&i!==layout.p&&/^\d+(?:\.\d+)?(?:\s+#.*)?$/.test(v)))return raw;
   weight=Math.max(layout.w,layout.p)+1;
   insert=!!row.spans[weight]&&row.fields[weight].trim()!=='';
  }
