@@ -33,17 +33,30 @@
   <tr>
     <th>首页</th>
     <th>词库</th>
-    <th>报告</th>
+    <th>处理详情</th>
   </tr>
   <tr>
-    <td><img src="docs/previews/light-home.png" alt="首页" width="280"></td>
-    <td><img src="docs/previews/light-lib.png" alt="词库" width="280"></td>
-    <td><img src="docs/previews/light-report.png" alt="报告" width="280"></td>
+    <td><img src="docs/previews/light-home.jpg" alt="首页（浅色）" width="280"></td>
+    <td><img src="docs/previews/light-lib.jpg" alt="词库（浅色）" width="280"></td>
+    <td><img src="docs/previews/light-processing-details.jpg" alt="处理详情（浅色）" width="280"></td>
   </tr>
   <tr>
-    <td><img src="docs/previews/dark-home.png" alt="首页（深色）" width="280"></td>
-    <td><img src="docs/previews/dark-lib.png" alt="词库（深色）" width="280"></td>
-    <td><img src="docs/previews/dark-report.png" alt="报告（深色）" width="280"></td>
+    <td><img src="docs/previews/dark-home.jpg" alt="首页（深色）" width="280"></td>
+    <td><img src="docs/previews/dark-lib.jpg" alt="词库（深色）" width="280"></td>
+    <td><img src="docs/previews/dark-processing-details.jpg" alt="处理详情（深色）" width="280"></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <th>设置（浅色）</th>
+    <th>设置（深色）</th>
+    <th>首页处理记录</th>
+  </tr>
+  <tr>
+    <td><img src="docs/previews/light-settings.jpg" alt="设置（浅色）" width="280"></td>
+    <td><img src="docs/previews/dark-settings.jpg" alt="设置（深色）" width="280"></td>
+    <td><img src="docs/previews/light-home-history.jpg" alt="首页处理记录（浅色）" width="280"></td>
   </tr>
 </table>
 
