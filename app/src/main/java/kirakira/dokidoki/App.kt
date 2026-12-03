@@ -231,8 +231,9 @@ fun DictApp(viewModel: MainViewModel) {
         LaunchedEffect(aboutOpen) {
             if (aboutOpen) sourceLicensesOpen = false
         }
+        val reportGroups = viewModel.reportAmbiguityGroups()
         val detailGroup = detailFileId?.let { id ->
-            state.result.ambiguityGroups().firstOrNull { it.fileId == id }
+            reportGroups.firstOrNull { it.fileId == id }
         }
         val detailVisible = detailGroup != null && state.selectedTab == 2
 
@@ -371,6 +372,7 @@ fun DictApp(viewModel: MainViewModel) {
 
                                                     2 -> ReportScreen(
                                                         result = state.result,
+                                                        reportGroups = reportGroups,
                                                         files = state.files,
                                                         sortMode = state.reportSortMode,
                                                         sortDescending = state.reportSortDescending,

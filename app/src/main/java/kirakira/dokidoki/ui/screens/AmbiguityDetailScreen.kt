@@ -73,6 +73,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -80,8 +81,10 @@ import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.basic.TopAppBarState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close2
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.glass.GlassMotion
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -200,7 +203,7 @@ fun AmbiguityDetailScreen(
             DictTopBar(
                 title = if (alignFlypy) "小鹤双拼详情" else "多音字详情",
                 onBack = onBack,
-                badge = group.entryCount.toString() + " 行",
+                badge = null,
                 searchActive = searchVisible,
                 onSearchClick = { toggleSearch() },
                 bottomContent = {
@@ -214,13 +217,6 @@ fun AmbiguityDetailScreen(
                                 Spacer(Modifier.height(16.dp))
                                 SearchField(query, { query = it }, focusRequester, alignFlypy)
                             }
-                        }
-                        AnimatedVisibility(
-                            visible = replaceMode,
-                            enter = fadeIn(tween(120)) + expandVertically(tween(170)),
-                            exit = fadeOut(tween(90)) + shrinkVertically(tween(130)),
-                        ) {
-                            ReplaceModeBar(alignFlypy = alignFlypy, onExit = { replaceMode = false })
                         }
                     }
                 },
@@ -372,6 +368,8 @@ fun AmbiguityDetailScreen(
                     listState = listState,
                     notAtTop = notAtTop,
                     notAtBottom = notAtBottom,
+                    replaceMode = replaceMode,
+                    onExitReplaceMode = { replaceMode = false },
                     onJumpTop = {
                         scope.launch {
                             // 上滚期间保持顶栏折叠，避免标题跟着程序化滚动提前展开；
@@ -469,6 +467,8 @@ private fun DetailJumpButtons(
     listState: LazyListState,
     notAtTop: Boolean,
     notAtBottom: Boolean,
+    replaceMode: Boolean,
+    onExitReplaceMode: () -> Unit,
     onJumpTop: () -> Unit,
     onJumpBottom: () -> Unit,
     modifier: Modifier = Modifier,
@@ -499,7 +499,11 @@ private fun DetailJumpButtons(
         !notAtBottom -> true
         else -> !lastScrolledDown
     }
-    Box(modifier = modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
         AnimatedVisibility(
             visible = notAtTop || notAtBottom,
             enter = fadeIn(tween(120)) + scaleIn(
@@ -521,6 +525,23 @@ private fun DetailJumpButtons(
                     tint = p.text2,
                     containerColor = p.card,
                     onClick = if (jumpToTop) onJumpTop else onJumpBottom,
+                )
+            }
+        }
+        if (replaceMode) {
+            IconButton(
+                onClick = onExitReplaceMode,
+                modifier = Modifier.padding(6.dp),
+                backgroundColor = p.accent,
+                cornerRadius = 22.dp,
+                minHeight = 44.dp,
+                minWidth = 44.dp,
+            ) {
+                Icon(
+                    MiuixIcons.Symbol.Close2.toImageVector(weight = SymbolWeights.Medium),
+                    contentDescription = "退出替换模式",
+                    modifier = Modifier.size(20.dp),
+                    tint = Color.White,
                 )
             }
         }
@@ -719,34 +740,6 @@ private fun DetailEntryRow(
     }
 }
 
-/** 替换模式提示条：说明当前点击行为，并提供退出入口。 */
-@Composable
-private fun ReplaceModeBar(alignFlypy: Boolean, onExit: () -> Unit) {
-    val colors = MiuixTheme.colorScheme
-    val indication = rememberMiuixIndication()
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (alignFlypy) "替换编码模式 · 点编码即替换原有编码" else "替换拼音模式 · 点读音即替换原有拼音",
-            modifier = Modifier.weight(1f),
-            fontSize = 14.sp,
-            color = colors.primary,
-        )
-        Text(
-            "退出",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = colors.primary,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(interactionSource = null, indication = indication, onClick = onExit)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        )
-    }
-}
-
 @Composable
 private fun CopyableReading(
     value: String,
@@ -805,7 +798,7 @@ private fun SearchField(
                 MiuixIcons.Symbol.Search.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.padding(start = 16.dp, end = 10.dp).size(17.dp),
-                tint = colors.onBackgroundVariant,
+                tint = Color.Black,
             )
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

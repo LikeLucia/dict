@@ -342,6 +342,8 @@ data class DictFile(
     val processedAt: Long = 0L,
     /** 绑定的特殊格式快照；成功处理后记录实际输出列，供重启及详情回写使用。 */
     val specialFormat: SpecialDictionaryFormat? = null,
+    /** 导入时间（毫秒时间戳）；0 表示旧记录或时间未知，不使用源文件修改时间代替。 */
+    val importedAt: Long = 0L,
 )
 
 enum class FileStatus(val label: String, val highlighted: Boolean) {

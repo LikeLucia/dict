@@ -241,6 +241,7 @@ class MainViewModel(
                 uri = item.optNullableString("uri"),
                 hasOutput = item.optBoolean("hasOutput"),
                 modifiedAt = item.optLong("modifiedAt"),
+                importedAt = item.optLong("importedAt", 0L),
                 polyphonicHandled = item.optBoolean("polyphonicHandled"),
                 processedAt = item.optLong("processedAt"),
                 specialFormat = item.optJSONObject("specialFormat")?.let { SpecialDictionaryFormat.fromJsonObject(it) },
@@ -376,6 +377,7 @@ class MainViewModel(
         put("uri", file.uri ?: JSONObject.NULL)
         put("hasOutput", file.hasOutput)
         put("modifiedAt", file.modifiedAt)
+        put("importedAt", file.importedAt)
         put("polyphonicHandled", file.polyphonicHandled)
         put("processedAt", file.processedAt)
         put("specialFormat", file.specialFormat?.toJsonObject() ?: JSONObject.NULL)
@@ -461,6 +463,10 @@ class MainViewModel(
 
     private fun isSafeSessionId(id: String): Boolean =
         id.isNotBlank() && id.all { it.isLetterOrDigit() || it == '-' }
+
+    /** All retained ambiguity groups, including earlier processing batches in the current session. */
+    fun reportAmbiguityGroups(): List<AmbiguousFileGroup> =
+        resultsByFile.values.flatMap { it.ambiguityGroups() }
 
     fun selectTab(index: Int) = _state.update {
         it.copy(selectedTab = index, selectionMode = false, selectedFileIds = emptySet())
@@ -693,6 +699,7 @@ class MainViewModel(
                                     sizeBytes = target.length(),
                                     uri = uri.toString(),
                                     modifiedAt = queryModified(resolver, uri),
+                                    importedAt = System.currentTimeMillis(),
                                     specialFormat = detectSpecialFormat(name, target, formatSnapshot, encodingSnapshot),
                                 )
                                 ImportedFile(dictFile, inputFile).also { imported ->
@@ -1467,10 +1474,12 @@ class MainViewModel(
         }
     }
 
-    suspend fun readAmbiguousPage(fileId: String, offset: Int, limit: Int, query: String): AmbiguousDetailPage =
-        withContext(Dispatchers.IO) {
-            val summary = _state.value.result.ambiguousFiles.firstOrNull { it.fileId == fileId }
-                ?: return@withContext AmbiguousDetailPage(emptyList(), null)
+    suspend fun readAmbiguousPage(fileId: String, offset: Int, limit: Int, query: String): AmbiguousDetailPage {
+        val summary = resultsByFile.values.asSequence()
+            .flatMap { it.ambiguousFiles.asSequence() }
+            .firstOrNull { it.fileId == fileId }
+            ?: return AmbiguousDetailPage(emptyList(), null)
+        return withContext(Dispatchers.IO) {
             val activeContext = coroutineContext
             val page = AmbiguousDetailReader.readPage(summary, offset, limit, query) { activeContext.ensureActive() }
             val overrides = synchronized(ambiguousReadingOverrides) { ambiguousReadingOverrides[fileId]?.toMap().orEmpty() }
@@ -1494,6 +1503,7 @@ class MainViewModel(
                 entry.copy(readings = readings, pinyin = if (pinyinChanged) pinyinParts.joinToString(" ") else entry.pinyin)
             })
         }
+    }
 
     fun openLibraryFile(id: String) {
         if (_state.value.files.none { it.id == id }) return

@@ -69,16 +69,21 @@ import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Report
 import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.icon.symbol.Sort2
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.time.LocalDate
+import java.time.ZoneId
 
 @Composable
 fun ReportScreen(
     result: ProcessResult,
+    /** 所有保留会话中的多音字文件组；文件展示会按其所属导入时间筛选。 */
+    reportGroups: List<AmbiguousFileGroup>,
     /** 当前词库列表：用于在会话记录缺少时间时回退到词库里的修改时间。 */
     files: List<DictFile>,
     /** 多音字卡片的排序方式，与词库页互不影响。 */
@@ -92,7 +97,6 @@ fun ReportScreen(
 ) {
     val sortMenuAnchor = rememberGlassPopupAnchor()
     var sortMenuOpen by remember { mutableStateOf(false) }
-    val sortMenuLabel = sortMode.label + if (sortDescending) " ↓" else " ↑"
     val backdrop = LocalBarBackdrop.current?.rawBackdrop
     Box(modifier = modifier.fillMaxSize()) {
             FixedTopScrollPage(modifier = Modifier.fillMaxSize(), bottomPadding = bottomPadding, topBar = { DictTopBar("处理详情") }) {
@@ -100,7 +104,7 @@ fun ReportScreen(
             StatsGrid(result)
             SmallTitle("报告详情", modifier = Modifier.padding(start = 4.dp))
             PolyphonicCard(
-                result = result,
+                reportGroups = reportGroups,
                 files = files,
                 sortMode = sortMode,
                 sortDescending = sortDescending,
@@ -118,7 +122,14 @@ fun ReportScreen(
                 show = sortMenuOpen,
                 onDismissRequest = { sortMenuOpen = false },
                 anchor = sortMenuAnchor,
-                anchorContent = { ReportSortAnchorContent(sortMenuLabel, MiuixTheme.colorScheme.primary) },
+                anchorContent = {
+                    Icon(
+                        MiuixIcons.Symbol.Sort2.toImageVector(weight = SymbolWeights.Regular),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MiuixTheme.colorScheme.primary,
+                    )
+                },
                 entries = listOf(
                     DropdownEntry(items = listOf(
                         DropdownItem(text = "正序", selected = !sortDescending, onClick = { onSortDescending(false) }),
@@ -136,15 +147,6 @@ fun ReportScreen(
         }
     }
 }
-@Composable
-private fun ReportSortAnchorContent(label: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = color)
-        Spacer(Modifier.width(3.dp))
-        Icon(MiuixIcons.Symbol.Sort1.toImageVector(), contentDescription = "排序", modifier = Modifier.size(12.dp), tint = color)
-    }
-}
-
 @Composable
 private fun StatsGrid(result: ProcessResult) {
     val colors = MiuixTheme.colorScheme
@@ -193,7 +195,7 @@ private fun formatGroupModified(millis: Long): String? {
 
 @Composable
 private fun PolyphonicCard(
-    result: ProcessResult,
+    reportGroups: List<AmbiguousFileGroup>,
     files: List<DictFile>,
     sortMode: FileSortMode,
     sortDescending: Boolean,
@@ -206,8 +208,33 @@ private fun PolyphonicCard(
     val searchFocusRequester = remember { FocusRequester() }
     var searchVisible by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val entryCount = result.ambiguousCount
-    val groups = remember(result) { result.ambiguityGroups() }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val zone = ZoneId.systemDefault()
+            val nextDay = LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            delay((nextDay - System.currentTimeMillis()).coerceAtLeast(1L))
+            today = LocalDate.now(zone)
+        }
+    }
+    val zone = ZoneId.systemDefault()
+    val recentStart = remember(today, zone) {
+        today.minusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+    val tomorrowStart = remember(today, zone) {
+        today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+    val importedAtById = remember(files) {
+        files.mapNotNull { file -> file.id?.let { it to file.importedAt } }.toMap()
+    }
+    val groups = remember(reportGroups, importedAtById, recentStart, tomorrowStart) {
+        reportGroups.filter { group ->
+            val importId = group.fileId.substringBefore('/')
+            val importedAt = importedAtById[importId] ?: 0L
+            importedAt >= recentStart && importedAt < tomorrowStart
+        }
+    }
+    val entryCount = groups.sumOf { it.entryCount }
     val libraryTimes = remember(files) { files.mapNotNull { f -> f.id?.let { it to f.modifiedAt } }.toMap() }
     // 修改时间优先取会话记录，缺失时回退到词库列表。
     fun modifiedOf(group: AmbiguousFileGroup): Long =
@@ -271,7 +298,7 @@ private fun PolyphonicCard(
                             Icon(
                                 MiuixIcons.Symbol.Search.toImageVector(),
                                 contentDescription = "搜索文件",
-                                tint = colors.onBackgroundVariant,
+                                tint = Color.Black,
                                 modifier = Modifier.clip(CircleShape)
                                     .clickable(interactionSource = null, indication = indication) { searchVisible = true }
                                     .size(32.dp).padding(8.dp),
@@ -288,20 +315,12 @@ private fun PolyphonicCard(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Row(
-                                    modifier = Modifier.glassPopupAnchorContent(sortAnchor),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        sortMode.label + if (sortDescending) " ↓" else " ↑",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.primary,
-                                    )
-                                    Spacer(Modifier.width(3.dp))
                                     Icon(
-                                        MiuixIcons.Symbol.Sort1.toImageVector(),
+                                        MiuixIcons.Symbol.Sort2.toImageVector(weight = SymbolWeights.Regular),
                                         contentDescription = "排序",
-                                        modifier = Modifier.size(12.dp),
+                                        modifier = Modifier.size(18.dp).glassPopupAnchorContent(sortAnchor),
                                         tint = colors.primary,
                                     )
                                 }
@@ -334,7 +353,7 @@ private fun PolyphonicCard(
                                 MiuixIcons.Symbol.Search.toImageVector(),
                                 contentDescription = null,
                                 modifier = Modifier.padding(start = 16.dp, end = 10.dp).size(17.dp),
-                                tint = colors.onBackgroundVariant,
+                                tint = Color.Black,
                             )
                         },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -359,7 +378,10 @@ private fun PolyphonicCard(
             }
         }
         if (groups.isEmpty()) {
-            BasicComponent(title = "本次处理未发现多音字行", titleColor = BasicComponentDefaults.summaryColor())
+            BasicComponent(
+                title = if (reportGroups.isEmpty()) "本次处理未发现多音字行" else "近三天内没有可显示的多音字文件",
+                titleColor = BasicComponentDefaults.summaryColor(),
+            )
             return@Card
         }
         shown.forEachIndexed { index, group ->

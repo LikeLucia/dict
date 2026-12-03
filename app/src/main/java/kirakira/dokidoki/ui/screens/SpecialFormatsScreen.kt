@@ -1,6 +1,7 @@
 package kirakira.dokidoki.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -33,6 +35,7 @@ import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.theme.DictTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -45,6 +48,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.utils.SinkFeedback
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
@@ -93,7 +97,12 @@ fun SpecialFormatsScreen(
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextButton(text = "取消", onClick = { deleteTarget = null }, modifier = Modifier.weight(1f))
-                TextButton(text = "删除", onClick = { deleteTarget = null; onDelete(format.id) }, modifier = Modifier.weight(1f))
+                TextButton(
+                    text = "删除",
+                    onClick = { deleteTarget = null; onDelete(format.id) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
             }
         }
     }
@@ -106,7 +115,15 @@ private fun SpecialFormatItem(
     onDelete: () -> Unit,
 ) {
     val p = DictTheme.palette
-    DictCard(Modifier.fillMaxWidth().padding(horizontal = 24.dp).clickable(onClick = onEdit)) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val sinkFeedback = remember { SinkFeedback() }
+    DictCard(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp).clickable(
+            interactionSource = interactionSource,
+            indication = sinkFeedback,
+            onClick = onEdit,
+        ),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -127,7 +144,7 @@ private fun SpecialFormatItem(
                     imageVector = MiuixIcons.Symbol.Edit.toImageVector(),
                     contentDescription = "编辑配置",
                     modifier = Modifier.size(20.dp),
-                    tint = p.text2,
+                    tint = Color.Black,
                 )
             }
             IconButton(onClick = onDelete) {
@@ -135,7 +152,7 @@ private fun SpecialFormatItem(
                     imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
                     contentDescription = "删除配置",
                     modifier = Modifier.size(20.dp),
-                    tint = p.text2,
+                    tint = Color.Black,
                 )
             }
         }

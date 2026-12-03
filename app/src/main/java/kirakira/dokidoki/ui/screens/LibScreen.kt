@@ -393,7 +393,7 @@ private fun SearchBar(
                 MiuixIcons.Symbol.Search.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.padding(start = 16.dp, end = 10.dp).size(17.dp),
-                tint = colors.onBackgroundVariant,
+                tint = Color.Black,
             )
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
