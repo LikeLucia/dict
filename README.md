@@ -122,6 +122,7 @@ app/src/main/java/kirakira/dokidoki/
 - [KiritoXDone/c001apk](https://github.com/KiritoXDone/c001apk)：界面、导航与模糊玻璃效果的参考及部分移植来源（AGPL-3.0）。
 - [boxproxy/boxproxy](https://github.com/boxproxy/boxproxy)：渐进模糊与标签材质实现参考（GPL-3.0）。
 - [YuKongA/Mishka](https://github.com/YuKongA/Mishka)：固定顶栏滚动页与玻璃底栏参数参考（GPL-3.0）。
+- [QxTeak/bdFun](https://github.com/QxTeak/bdFun)：词库多选操作条及配套玻璃材质组件的移植来源（GPL-3.0）。
 - [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)：界面组件、图标与主题组件（Apache-2.0）。
 - [zh-lx/pinyin-pro](https://github.com/zh-lx/pinyin-pro)：离线拼音引擎（MIT）。
 - [amzxyz/rime-wanxiang](https://github.com/amzxyz/rime-wanxiang)：万象码表与辅助码数据来源。

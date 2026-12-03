@@ -85,7 +85,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":TeakUI"))
     implementation(compose.runtime)
     implementation(compose.foundation)
     implementation(compose.ui)
@@ -102,4 +101,9 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc03")
     implementation("top.yukonga.miuix.kmp:miuix-icons-symbol:0.9.5-rc03")
     implementation("androidx.compose.material3:material3:1.5.0-alpha22")
+    implementation("io.github.kyant0:shapes:1.2.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.navigationevent:navigationevent-compose:1.2.0")
 }

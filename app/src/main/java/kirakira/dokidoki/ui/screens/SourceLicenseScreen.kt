@@ -27,20 +27,7 @@ private const val KOTLINX_COROUTINES_URL = "https://github.com/Kotlin/kotlinx.co
 private const val KOTLINX_SERIALIZATION_URL = "https://github.com/Kotlin/kotlinx.serialization"
 private const val C001APK_URL = "https://github.com/KiritoXDone/c001apk"
 private const val MISHKA_URL = "https://github.com/YuKongA/Mishka"
-private const val TEAKUI_URL = "https://github.com/QxTeak/bdFun/tree/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI"
-private const val TEAKUI_LICENSE_URL = "https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/LICENSE"
-private const val TEAKUI_NOTICES_URL = "https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/THIRD_PARTY_NOTICES.md"
-private const val TEAKUI_CREDITS_URL = "https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI/docs/CREDITS.md"
-private const val TEAKUI_PROVENANCE_URL = "https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI/docs/PROVENANCE.md"
-private const val DEADLINER_LICENSE_URL = "https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI/third_party/deadliner/LICENSE"
-private const val MIUIX_LICENSE_URL = "https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI/third_party/miuix/LICENSE"
-private const val LUCIDE_LICENSE_URL = "https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI/docs/licenses/Lucide.txt"
-private const val LUCIDE_EXTENDED_LICENSE_URL = "https://github.com/QxTeak/bdFun/blob/ba8f58107bdc0b8c7cee1a3ee192de11b32ff064/TeakUI/docs/licenses/Lucide-Extended.txt"
-private const val HYPER_PILIPLUS_URL = "https://github.com/AritxOnly/Hyper-PiliPlus"
-private const val HYPER_ISLAND_URL = "https://github.com/1812z/HyperIsland"
-private const val ANDROID_LIQUID_GLASS_URL = "https://github.com/Kyant0/AndroidLiquidGlass"
-private const val SHAPES_URL = "https://github.com/Kyant0/Shapes"
-private const val GPL3_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
+private const val BDFUN_URL = "https://github.com/QxTeak/bdFun"
 private const val QUICKJS_JAVA_URL = "https://github.com/cashapp/quickjs-java"
 private const val QUICKJS_URL = "https://github.com/bellard/quickjs"
 private const val PINYIN_PRO_URL = "https://github.com/zh-lx/pinyin-pro"
@@ -75,19 +62,7 @@ internal val SourceLicenseItems = listOf(
     SourceLicenseItem("Miuix", "YuKongA / compose-miuix-ui contributors", MIUIX_URL, "Apache License 2.0"),
     SourceLicenseItem("c001apk", "KiritoXDone", C001APK_URL, "GNU Affero General Public License v3.0"),
     SourceLicenseItem("Mishka UI", "YuKongA", MISHKA_URL, "GNU General Public License v3.0"),
-    SourceLicenseItem("TeakUI（bdFun 批量操作条及玻璃组件）", "QxTeak", TEAKUI_URL, "GNU General Public License v3.0"),
-    SourceLicenseItem("TeakUI GPL-3.0 原文", "QxTeak / Free Software Foundation", TEAKUI_LICENSE_URL, "GNU General Public License v3.0"),
-    SourceLicenseItem("TeakUI 第三方声明", "QxTeak", TEAKUI_NOTICES_URL, "GPL-3.0 / Apache-2.0 / MIT / ISC"),
-    SourceLicenseItem("TeakUI 来源清单", "QxTeak", TEAKUI_PROVENANCE_URL, "GPL-3.0 / MIT / Apache-2.0"),
-    SourceLicenseItem("Hyper-PiliPlus（TeakUI 来源）", "AritxOnly / Mutx163", HYPER_PILIPLUS_URL, "GNU General Public License v3.0"),
-    SourceLicenseItem("HyperIsland（TeakUI 背景来源）", "1812z", HYPER_ISLAND_URL, "MIT License"),
-    SourceLicenseItem("AndroidLiquidGlass（TeakUI 材质来源）", "Kyant0", ANDROID_LIQUID_GLASS_URL, "Apache License 2.0"),
-    SourceLicenseItem("Shapes / Capsule", "Kyant0", SHAPES_URL, "Apache License 2.0"),
-    SourceLicenseItem("Deadliner（TeakUI Dialog / Sheet）", "Aritx Zhou", DEADLINER_LICENSE_URL, "MIT License"),
-    SourceLicenseItem("Miuix Sheet（TeakUI 内置来源）", "compose-miuix-ui contributors", MIUIX_LICENSE_URL, "Apache License 2.0"),
-    SourceLicenseItem("Lucide / Feather icons（TeakUI）", "Lucide contributors", LUCIDE_LICENSE_URL, "ISC / MIT License"),
-    SourceLicenseItem("Lucide Extended icons（TeakUI）", "Lucide contributors", LUCIDE_EXTENDED_LICENSE_URL, "ISC / MIT License"),
-    SourceLicenseItem("GNU GPL v3.0", "Free Software Foundation", GPL3_URL, "完整文本随应用附在 licenses/GPL-3.0.txt"),
+    SourceLicenseItem("bdFun", "QxTeak", BDFUN_URL, "GNU General Public License v3.0"),
     SourceLicenseItem("app.cash QuickJS Android", "app.cash", QUICKJS_JAVA_URL, "Apache License 2.0"),
     SourceLicenseItem("QuickJS C Engine", "Bellard", QUICKJS_URL, "MIT License"),
     SourceLicenseItem("pinyin-pro", "zh-lx", PINYIN_PRO_URL, "MIT License"),
