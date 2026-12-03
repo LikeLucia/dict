@@ -111,6 +111,7 @@ fun LibScreen(
 ) {
     val p = DictTheme.palette
     val sortMenuAnchor = rememberGlassPopupAnchor()
+    val sortButtonSize = 44.dp
     var sortMenuOpen by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
@@ -225,8 +226,8 @@ fun LibScreen(
                 trailingAction = if (state.selectionMode) null else ({
                     GlassIconButton(
                         onClick = { sortMenuOpen = true },
-                        modifier = Modifier.glassPopupAnchor(sortMenuAnchor, cornerRadius = 12.dp),
-                        size = 44.dp,
+                        modifier = Modifier.glassPopupAnchor(sortMenuAnchor, cornerRadius = sortButtonSize / 2),
+                        size = sortButtonSize,
                     ) {
                         Icon(
                             MiuixIcons.Symbol.More.toImageVector(weight = SymbolWeights.Regular),
