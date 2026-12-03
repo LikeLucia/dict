@@ -396,7 +396,7 @@ private fun PolyphonicCard(
                 },
                 endActions = {
                     Text("${group.entryCount} 行", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.primary)
-                    Icon(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.padding(start = 8.dp).size(13.dp), tint = colors.onSurfaceContainerHigh)
+                    Icon(MiuixIcons.Symbol.ChevronForward.toImageVector(weight = SymbolWeights.Medium), null, Modifier.padding(start = 8.dp).size(width = 14.dp, height = 32.dp), tint = colors.onSurfaceContainerHigh)
                 },
             )
         }

@@ -71,6 +71,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -447,9 +448,9 @@ internal fun SettingsRow(
                         )
                     } else {
                         Icon(
-                            if (upDownArrow) MiuixIcons.Symbol.Sort1.toImageVector() else MiuixIcons.Symbol.ChevronForward.toImageVector(),
+                            if (upDownArrow) MiuixIcons.Symbol.Sort1.toImageVector() else MiuixIcons.Symbol.ChevronForward.toImageVector(weight = SymbolWeights.Medium),
                             contentDescription = null,
-                            modifier = if (upDownArrow) Modifier.size(13.dp) else Modifier.size(width = 9.dp, height = 13.dp),
+                            modifier = if (upDownArrow) Modifier.size(13.dp) else Modifier.size(width = 14.dp, height = 32.dp),
                             tint = p.text3,
                         )
                     }

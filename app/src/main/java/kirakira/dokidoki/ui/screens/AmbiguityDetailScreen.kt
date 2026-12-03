@@ -474,7 +474,6 @@ private fun DetailJumpButtons(
     modifier: Modifier = Modifier,
 ) {
     val p = DictTheme.palette
-    val iconSize = 22.dp
     // 只根据首项索引/偏移的实际变化判断方向，避免 LazyListState 的瞬时方向标记
     // 在滑动过程中反复跳变，导致箭头重复旋转。
     var lastScrolledDown by remember { mutableStateOf(true) }
@@ -521,7 +520,6 @@ private fun DetailJumpButtons(
                 JumpButton(
                     description = if (jumpToTop) "回到顶部" else "翻到底部",
                     rotation = if (jumpToTop) -90f else 90f,
-                    iconSize = iconSize,
                     tint = p.text2,
                     containerColor = p.card,
                     onClick = if (jumpToTop) onJumpTop else onJumpBottom,
@@ -552,7 +550,6 @@ private fun DetailJumpButtons(
 private fun JumpButton(
     description: String,
     rotation: Float,
-    iconSize: Dp,
     tint: Color,
     containerColor: Color,
     onClick: () -> Unit,
@@ -573,9 +570,9 @@ private fun JumpButton(
         shadowElevation = 4.dp,
     ) {
         Icon(
-            MiuixIcons.Symbol.ChevronForward.toImageVector(),
+            MiuixIcons.Symbol.ChevronForward.toImageVector(weight = SymbolWeights.Medium),
             contentDescription = description,
-            modifier = Modifier.size(iconSize).rotate(animatedRotation),
+            modifier = Modifier.size(width = 14.dp, height = 32.dp).rotate(animatedRotation),
             tint = tint,
         )
     }

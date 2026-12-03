@@ -53,6 +53,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Starred
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -489,9 +490,9 @@ private fun RecentRow(
                 Spacer(Modifier.width(8.dp))
             }
             Icon(
-                MiuixIcons.Symbol.ChevronForward.toImageVector(),
+                MiuixIcons.Symbol.ChevronForward.toImageVector(weight = SymbolWeights.Medium),
                 contentDescription = null,
-                modifier = Modifier.size(width = 9.dp, height = 15.dp),
+                modifier = Modifier.size(width = 14.dp, height = 32.dp),
                 tint = p.text3,
             )
         }

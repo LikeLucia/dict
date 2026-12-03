@@ -50,6 +50,7 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.HtmlViewer
 import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.OpenWithOtherApp
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 
 private const val URL_SOURCE = "https://github.com/LikeLucia/dict"
@@ -274,9 +275,9 @@ private fun LinkRow(
             }
             Spacer(Modifier.width(8.dp))
             Icon(
-                MiuixIcons.Symbol.ChevronForward.toImageVector(),
+                MiuixIcons.Symbol.ChevronForward.toImageVector(weight = SymbolWeights.Medium),
                 contentDescription = null,
-                modifier = Modifier.size(width = 8.dp, height = 12.dp),
+                modifier = Modifier.size(width = 14.dp, height = 32.dp),
                 tint = p.text3,
             )
         }
