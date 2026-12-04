@@ -56,17 +56,52 @@ class GitHubCloudClient(
         }
     }
 
-    /** Metadata and subsequent raw bytes both use the fixed GitHub API, never download_url with a token. */
+    /** Resolve a moving branch/tag ONCE, then pin metadata and all downloaded bytes to its commit. */
     fun repositoryFile(repository: String, ref: String, path: String): RemoteAsset = guarded {
         val repo = CloudChecks.repository(repository)
         val safePath = SafePackage.safeRelativePath(path)
-        val reference = CloudChecks.ref(ref)
-        val endpoint = "/repos/$repo/contents/${CloudChecks.path(safePath)}?ref=${CloudChecks.segment(reference)}"
+        val revision = apiObject("GET", "/repos/$repo/commits/" + CloudChecks.segment(CloudChecks.ref(ref))).gitSha()
+        val endpoint = "/repos/$repo/contents/${CloudChecks.path(safePath)}?ref=$revision"
         val json = apiObject("GET", endpoint)
         if (json.optString("type") != "file") throw CloudException("目标不是普通仓库文件")
         val size = json.getLong("size")
-        if (size < 0) throw CloudException("仓库文件大小无效")
-        RemoteAsset(safePath.substringAfterLast('/'), API + endpoint, size)
+        if (size !in 0..CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("仓库文件大小无效或超过512MiB")
+        RemoteAsset(safePath.substringAfterLast('/'), API + endpoint, size, gitBlob = json.gitSha())
+    }
+
+    /** A directory is a commit-pinned collection, not a ZIP sent through the dictionary processor. */
+    fun repositoryFiles(repository: String, ref: String, directory: String): Map<String, RemoteAsset> = guarded {
+        val repo = CloudChecks.repository(repository)
+        val prefix = if (directory.isBlank()) "" else SafePackage.safeRelativePath(directory) + "/"
+        val revision = apiObject("GET", "/repos/$repo/commits/" + CloudChecks.segment(CloudChecks.ref(ref))).gitSha()
+        val root = apiObject("GET", "/repos/$repo/git/commits/$revision").getJSONObject("tree").gitSha()
+        val tree = checkedTree(repo, root, true)
+        val result = linkedMapOf<String, RemoteAsset>()
+        var total = 0L
+        for (index in 0 until tree.length()) {
+            checkCancelled()
+            val entry = tree.getJSONObject(index)
+            val path = entry.getString("path")
+            if (!path.startsWith(prefix) || path == prefix.removeSuffix("/") || entry.optString("type") == "tree") continue
+            val relative = SafePackage.safeRelativePath(path.removePrefix(prefix))
+            if (entry.optString("type") != "blob" || entry.optString("mode") !in listOf("100644", "100755")) {
+                throw CloudException("所选目录包含符号链接、子模块或特殊文件，已拒绝下载")
+            }
+            val size = entry.getLong("size")
+            total += size
+            if (size < 0 || total > CloudChecks.MAX_DOWNLOAD_BYTES || result.size >= CloudChecks.MAX_FILES) throw CloudException("仓库目录超过文件数或512MiB限制")
+            val endpoint = "/repos/$repo/contents/${CloudChecks.path(path)}?ref=$revision"
+            if (result.put(relative, RemoteAsset(relative.substringAfterLast('/'), API + endpoint, size,
+                    gitBlob = entry.gitSha())) != null) throw CloudException("仓库目录有重复路径")
+        }
+        if (result.isEmpty()) throw CloudException("目录为空或不存在；请核对分支和目录路径")
+        result
+    }
+
+    fun verifyToken(): String = guarded {
+        if (accessToken.isEmpty()) throw CloudException("尚未配置Token；公开下载可匿名使用")
+        val json = apiObject("GET", "/user")
+        json.getString("login")
     }
 
     /** Retain this exact preview and this client instance until the user confirms the preview. */
@@ -154,7 +189,12 @@ class GitHubCloudClient(
 
     fun download(asset: RemoteAsset, destination: File): File = guarded {
         val url = CloudChecks.httpsUrl(asset.url)
-        downloadTo(url, destination, asset.size, asset.sha256?.let(::validSha256), CloudChecks.isApi(url))
+        downloadTo(url, destination, asset.size, asset.sha256?.let(::validSha256), CloudChecks.isApi(url)).also { file ->
+            if (asset.gitBlob != null && CloudChecks.gitBlobSha(file) != CloudChecks.commit(asset.gitBlob)) {
+                Files.deleteIfExists(file.toPath())
+                throw CloudException("Git blob校验失败，已清除暂存文件")
+            }
+        }
     }
 
     /** Custom links are anonymous, HTTPS-only; they never receive the GitHub token, even on api.github.com. */
@@ -363,7 +403,7 @@ class GitHubCloudClient(
     ): ApiResponse {
         checkCancelled()
         val url = CloudChecks.httpsUrl(API + path)
-        if (!CloudChecks.isApi(url) || !path.startsWith("/repos/")) throw CloudException("无效的GitHub API目标")
+        if (!CloudChecks.isApi(url) || !(path.startsWith("/repos/") || path == "/user")) throw CloudException("无效的GitHub API目标")
         val connection = connection(url, true, "application/vnd.github+json")
         try {
             connection.requestMethod = method

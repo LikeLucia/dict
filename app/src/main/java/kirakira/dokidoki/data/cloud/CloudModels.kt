@@ -24,6 +24,7 @@ data class RemoteAsset(
     val url: String,
     val size: Long = 0,
     val sha256: String? = null,
+    val gitBlob: String? = null,
 )
 
 data class UploadPreview(
