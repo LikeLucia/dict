@@ -1580,8 +1580,10 @@ class MainViewModel(
                 _state.update { state ->
                     state.copy(message = saved.cleanupWarning ?: if (sourceWriteback && exportTarget.entries.size > 1) {
                         "已导出"
-                    } else {
+                    } else if (sourceWriteback) {
                         "已导出：" + saved.locationLabel
+                    } else {
+                        "已导出：" + saved.locationLabel + "/" + saved.fileName
                     })
                 }
                 viewModelScope.launch { persistSession() }
