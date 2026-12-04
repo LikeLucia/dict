@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -533,6 +535,21 @@ fun DictBottomBar(selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifie
             GlassNavigationItem(MiuixIcons.Symbol.Desktop.toImageVector(), "首页"),
             GlassNavigationItem(MiuixIcons.Symbol.Folder.toImageVector(weight = SymbolWeights.Regular), "词库"),
             GlassNavigationItem(MiuixIcons.Symbol.DigitalStatistics.toImageVector(), "详情"),
+            GlassNavigationItem(
+                ImageVector.Builder("Cloud", 24.dp, 24.dp, 24f, 24f).apply {
+                    path(fill = SolidColor(Color.Black)) {
+                        moveTo(19f, 10.1f)
+                        curveTo(18.3f, 6.6f, 15.2f, 4f, 11.5f, 4f)
+                        curveTo(8.5f, 4f, 5.9f, 5.7f, 4.7f, 8.3f)
+                        curveTo(2f, 8.6f, 0f, 10.9f, 0f, 13.6f)
+                        curveTo(0f, 16.6f, 2.4f, 19f, 5.4f, 19f)
+                        lineTo(18.5f, 19f)
+                        curveTo(21f, 19f, 23f, 17f, 23f, 14.5f)
+                        curveTo(23f, 12.2f, 21.3f, 10.4f, 19f, 10.1f)
+                        close()
+                    }
+                }.build(), "云端",
+            ),
             GlassNavigationItem(MiuixIcons.Symbol.Settings.toImageVector(), "设置"),
         )
     }

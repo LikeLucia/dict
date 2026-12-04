@@ -230,6 +230,24 @@ class CloudViewModel(context: Context) : ViewModel() {
         }
     }
 
+    fun pullScheme() = launchOperation("拉取私有仓库方案到暂存区") {
+        clearDownload()
+        val profile = _state.value.profile
+        val connection = client()
+        val assets = connection.repositoryFiles(profile.repository.trim(), profile.branch.trim().ifEmpty { "HEAD" }, profile.directory.trim())
+        val root = stage()
+        val files = linkedMapOf<String, File>()
+        for ((path, asset) in assets) {
+            check()
+            val file = File(root, path)
+            if (!file.parentFile!!.isDirectory && !file.parentFile!!.mkdirs()) throw CloudException("无法创建拉取暂存目录")
+            files[path] = connection.download(asset, file)
+        }
+        downloaded = files
+        _state.update { it.copy(packagePaths = files.keys.sorted()) }
+        status("方案已拉取到暂存区；请在下载页选择目标目录并预览，不会直接覆盖本地")
+    }
+
     fun stripOuterDirectory() {
         if (_state.value.busy || downloaded.isEmpty()) return
         val prefixes = downloaded.keys.map { it.substringBefore('/', "") }.toSet()
