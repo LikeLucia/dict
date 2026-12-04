@@ -1,7 +1,9 @@
 package kirakira.dokidoki
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.view.RoundedCorner
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -65,11 +67,9 @@ import kirakira.dokidoki.data.InputEncoding
 import kirakira.dokidoki.data.ToneMode
 import kirakira.dokidoki.data.MainViewModel
 import kirakira.dokidoki.data.MultiFileExportMode
-import kirakira.dokidoki.data.SourceDirectoryLocation
 import kirakira.dokidoki.data.SpecialDictionaryFormat
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.ui.components.DictBottomBar
-import kirakira.dokidoki.ui.components.SourceFolderImportDialog
 import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.components.LocalBottomBarBackdrop
 import kirakira.dokidoki.ui.components.LocalPageActive
@@ -159,7 +159,6 @@ fun DictApp(viewModel: MainViewModel) {
         }
         var showDeleteConfirm by remember { mutableStateOf(false) }
         var showExportZipDialog by remember { mutableStateOf(false) }
-        var showSourceImportDialog by remember { mutableStateOf(false) }
         var enableSourceWritebackAfterFolderPick by remember { mutableStateOf(false) }
         var pendingBatchExport by remember { mutableStateOf<ExportPayload?>(null) }
         var detailFileId by remember { mutableStateOf<String?>(null) }
@@ -181,6 +180,43 @@ fun DictApp(viewModel: MainViewModel) {
             if (uri != null) viewModel.setSourceDirectory(uri, enableSourceWritebackAfterFolderPick)
             enableSourceWritebackAfterFolderPick = false
         }
+        val sourceFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == android.app.Activity.RESULT_OK) {
+                val data = result.data
+                val uris = buildList {
+                    data?.data?.let(::add)
+                    data?.clipData?.let { clip ->
+                        for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(::add)
+                    }
+                }.distinct()
+                val sourceTreeUri = state.sourceDirectoryUri
+                if (uris.isNotEmpty() && !sourceTreeUri.isNullOrBlank()) {
+                    viewModel.importFiles(context.contentResolver, uris, sourceTreeUri)
+                }
+            }
+        }
+        val launchSourceFilePicker = {
+            val treeUriText = state.sourceDirectoryUri
+            if (treeUriText.isNullOrBlank()) {
+                Toast.makeText(context, "请先设置原文件夹范围", Toast.LENGTH_SHORT).show()
+            } else {
+                val treeUri = Uri.parse(treeUriText)
+                val rootUri = DocumentsContract.buildDocumentUriUsingTree(
+                    treeUri,
+                    DocumentsContract.getTreeDocumentId(treeUri),
+                )
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        putExtra(DocumentsContract.EXTRA_INITIAL_URI, rootUri)
+                    }
+                }
+                sourceFilesLauncher.launch(intent)
+            }
+        }
         val startExport: (ExportPayload, Boolean) -> Unit = { payload, asZip ->
             val target = payload.copy(asZip = asZip)
             if (!viewModel.exportPayloadToConfiguredPath(target)) {
@@ -196,9 +232,7 @@ fun DictApp(viewModel: MainViewModel) {
             if (payload == null) {
                 Toast.makeText(context, "所选词库没有可导出的处理结果", Toast.LENGTH_SHORT).show()
             } else {
-                if (payload.entries.size > 1 && state.exportToSourceDirectory &&
-                    payload.entries.any { it.sourceDirectory != null }
-                ) {
+                if (payload.entries.size > 1 && state.exportToSourceDirectory) {
                     startExport(payload, false)
                 } else if (payload.entries.size > 1) {
                     when (state.multiFileExportMode) {
@@ -366,15 +400,8 @@ fun DictApp(viewModel: MainViewModel) {
                                                         onSelectMode = viewModel::setProcessMode,
                                                         onStart = { viewModel.startProcessing() },
                                                         onImport = {
-                                                            if (state.exportToSourceDirectory) {
-                                                                if (state.sourceDirectoryUri.isNullOrBlank()) {
-                                                                    Toast.makeText(context, "请先设置导入文件夹", Toast.LENGTH_SHORT).show()
-                                                                } else {
-                                                                    showSourceImportDialog = true
-                                                                }
-                                                            } else {
-                                                                openLauncher.launch(arrayOf("*/*"))
-                                                            }
+                                                            if (state.exportToSourceDirectory) launchSourceFilePicker()
+                                                            else openLauncher.launch(arrayOf("*/*"))
                                                         },
                                                         onOpenFile = viewModel::openLibraryFile,
                                                         bottomPadding = bottomPadding,
@@ -472,30 +499,6 @@ fun DictApp(viewModel: MainViewModel) {
                                                 payload?.let { startExport(it, true) }
                                             },
                                         )
-                                        if (showSourceImportDialog) {
-                                            val treeUri = state.sourceDirectoryUri
-                                            if (!treeUri.isNullOrBlank()) {
-                                                SourceFolderImportDialog(
-                                                    treeUriText = treeUri,
-                                                    onDismiss = { showSourceImportDialog = false },
-                                                    onImport = { selections ->
-                                                        showSourceImportDialog = false
-                                                        val locations = selections.associate { selection ->
-                                                            selection.documentUri.toString() to SourceDirectoryLocation(
-                                                                treeUri = treeUri,
-                                                                parentDocumentId = selection.parentDocumentId,
-                                                                relativePath = selection.relativeDirectory,
-                                                            )
-                                                        }
-                                                        viewModel.importFiles(
-                                                            context.contentResolver,
-                                                            selections.map { it.documentUri },
-                                                            locations,
-                                                        )
-                                                    },
-                                                )
-                                            }
-                                        }
                                         }
                                         }
                                         },
