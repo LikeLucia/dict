@@ -145,12 +145,12 @@ fun GlassScrollableSegmentedTabRow(
         val trackPaddingPx = with(density) { trackPadding.toPx() }
         // 内外两层：外层是整条轨道，内层已经按 TrackPadding 内缩，所以这里的坐标从 0 开始。
         val viewportWidth = constraints.maxWidth.toFloat() - trackPaddingPx * 2f
-        val naturalWidth = labelWidths.sum() +
-            tabPaddingPx * 2f * labels.size +
+        val maxLabelWidth = labelWidths.maxOrNull() ?: 0f
+        val naturalWidth = (maxLabelWidth + tabPaddingPx * 2f) * labels.size +
             gapPx * (labels.size - 1)
         val contentWidth = max(viewportWidth, naturalWidth)
-        val extraPerTab = (contentWidth - naturalWidth) / labels.size
-        val widths = labelWidths.map { it + tabPaddingPx * 2f + extraPerTab }
+        val slotWidth = (contentWidth - gapPx * (labels.size - 1)) / labels.size
+        val widths = List(labels.size) { slotWidth }
         val starts = FloatArray(labels.size).also { result ->
             var x = 0f
             widths.forEachIndexed { index, width ->
