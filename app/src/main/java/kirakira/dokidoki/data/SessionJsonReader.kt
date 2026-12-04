@@ -7,6 +7,10 @@ import org.json.JSONObject
 import java.io.File
 import java.io.Reader
 
+internal const val SESSION_FORMAT_VERSION = 3
+
+internal fun isSupportedSessionVersion(version: Int): Boolean = version in 1..SESSION_FORMAT_VERSION
+
 /** Version-1 details migrate one record at a time, never via readText/JSONArray of the full list. */
 internal fun readSessionMetadata(source: Reader, detailDirectory: File): JSONObject {
     val created = mutableListOf<AmbiguousDetailWriter>()
@@ -18,7 +22,7 @@ internal fun readSessionMetadata(source: Reader, detailDirectory: File): JSONObj
                 val name = reader.nextName()
                 if (name != "resultsByFile") {
                     root.put(name, readSessionValue(reader))
-                    if (name == "version") require(root.optInt("version") in 1..2) { "不支持的记录版本" }
+                    if (name == "version") require(isSupportedSessionVersion(root.optInt("version"))) { "不支持的记录版本" }
                     continue
                 }
                 val results = JSONObject()
@@ -76,7 +80,7 @@ internal fun readSessionMetadata(source: Reader, detailDirectory: File): JSONObj
                 root.put(name, results)
             }
             reader.endObject()
-            require(root.optInt("version") in 1..2) { "不支持的记录版本" }
+            require(isSupportedSessionVersion(root.optInt("version"))) { "不支持的记录版本" }
             return root
         }
     } catch (error: Throwable) {

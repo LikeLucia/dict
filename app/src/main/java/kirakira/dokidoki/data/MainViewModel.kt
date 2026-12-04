@@ -232,7 +232,7 @@ class MainViewModel(
         val root = AtomicFile(sessionFile).openRead().bufferedReader(Charsets.UTF_8).use { reader ->
             readSessionMetadata(reader, sessionDetailDirectory).also { restoredLegacySession = it.optInt("version") == 1 }
         }
-        require(root.optInt("version") in 1..3) { "不支持的记录版本" }
+        require(isSupportedSessionVersion(root.optInt("version"))) { "不支持的记录版本" }
         val files = root.optJSONArray("files") ?: JSONArray()
         val restoredFiles = List(files.length()) { index ->
             val item = files.getJSONObject(index)
@@ -296,10 +296,15 @@ class MainViewModel(
         val runIds = List(runIdsJson.length()) { runIdsJson.optString(it) }.filter(::isSafeSessionId)
         val overridesJson = root.optJSONObject("readingOverrides") ?: JSONObject()
         val readingOverrides = linkedMapOf<String, Map<String, String>>()
+        val validOverrideIds = results.flatMap { (ownerId, result) ->
+            listOf(ownerId) + result.ambiguousFiles.mapNotNull { summary ->
+                parseZipDetailTarget(summary.fileId)?.takeIf { it.ownerFileId == ownerId }?.let { summary.fileId }
+            }
+        }.toSet()
         val overrideIds = overridesJson.keys()
         while (overrideIds.hasNext()) {
             val id = overrideIds.next()
-            if (!isSafeSessionId(id)) continue
+            if (id !in validOverrideIds) continue
             val valuesJson = overridesJson.optJSONObject(id) ?: continue
             val values = linkedMapOf<String, String>()
             val keys = valuesJson.keys()
@@ -365,7 +370,7 @@ class MainViewModel(
     }
 
     private fun encodeSessionSnapshot(snapshot: SessionSnapshot): JSONObject = JSONObject().apply {
-        put("version", 3)
+        put("version", SESSION_FORMAT_VERSION)
         put("currentFileId", snapshot.currentFileId ?: JSONObject.NULL)
         put("files", JSONArray().apply { snapshot.files.forEach { put(encodeDictFile(it)) } })
         put("resultsByFile", JSONObject().apply {
@@ -482,7 +487,9 @@ class MainViewModel(
     }
 
     private fun clearReadingOverrides(fileId: String) {
-        synchronized(ambiguousReadingOverrides) { ambiguousReadingOverrides.remove(fileId) }
+        synchronized(ambiguousReadingOverrides) {
+            ambiguousReadingOverrides.keys.removeAll { it == fileId || it.startsWith(fileId + "/") }
+        }
     }
 
     private fun safeSessionArtifact(name: String): String? =
@@ -1690,13 +1697,50 @@ class MainViewModel(
     ): Boolean = withContext(Dispatchers.IO) {
         outputPatchMutex.withLock {
             if (_state.value.processing) return@withLock false
-            val outputs = outputsByFile[fileId].orEmpty()
+            val zipDetail = parseZipDetailTarget(fileId)
+            val ownerFileId = zipDetail?.ownerFileId ?: fileId
+            val outputs = outputsByFile[ownerFileId].orEmpty()
             val output = outputs.firstOrNull() ?: return@withLock false
             val current = _state.value
-            val format = current.files.firstOrNull { it.id == fileId }?.specialFormat
+            val ownerFile = current.files.firstOrNull { it.id == ownerFileId }
+            val zipSummary = zipDetail?.let { resultsByFile[ownerFileId]?.ambiguousFiles?.firstOrNull { summary -> summary.fileId == fileId } }
+            if (zipDetail != null && (ownerFile?.name?.endsWith(".zip", ignoreCase = true) != true || outputs.size != 1 || zipSummary == null)) return@withLock false
+            val format = ownerFile?.specialFormat
             if (format != null && (replacementValue == null || expectedValue == null || expectedWord.isNullOrBlank())) return@withLock false
             val activeContext = coroutineContext
-            val patched = OutputLinePatcher.replaceReading(
+            fun outputStillCurrent(): Boolean = isTrackedFile(ownerFileId) &&
+                outputsByFile[ownerFileId]?.firstOrNull() === output &&
+                (zipSummary == null || resultsByFile[ownerFileId]?.ambiguousFiles?.any { it === zipSummary } == true)
+            val checkPatchActive: () -> Unit = {
+                activeContext.ensureActive()
+                if (zipDetail != null && (_state.value.processing || !outputStillCurrent())) {
+                    throw CancellationException("ZIP 输出已移除或发生变化")
+                }
+            }
+            val patched = if (zipDetail != null) {
+                val word = expectedWord?.takeIf { it.isNotBlank() } ?: return@withLock false
+                val entry = AmbiguousDetailReader.findEntry(requireNotNull(zipSummary), line, word, checkPatchActive) ?: return@withLock false
+                val target = entry.zipTarget
+                if (target == null) {
+                    _state.update { it.copy(message = "该 ZIP 记录缺少安全定位信息，请重新导入处理后再替换") }
+                    return@withLock false
+                }
+                val detailReading = entry.readings.firstOrNull { it.index == syllableIndex } ?: return@withLock false
+                if (reading != detailReading.used && reading !in detailReading.others) return@withLock false
+                val selected = synchronized(ambiguousReadingOverrides) {
+                    ambiguousReadingOverrides[fileId]?.get("$line:$syllableIndex")
+                } ?: detailReading.used
+                val expected = detailReading.replacementValues[selected] ?: return@withLock false
+                val replacement = detailReading.replacementValues[reading] ?: return@withLock false
+                if ((expectedValue != null && expectedValue != expected) ||
+                    (replacementValue != null && replacementValue != replacement)) return@withLock false
+                OutputLinePatcher.replaceZipReading(
+                    output = output.file, entryNumber = zipDetail.entryNumber, target = target,
+                    syllableIndex = syllableIndex, reading = reading,
+                    replacementValue = replacement, expectedValue = expected,
+                    expectedWord = word, checkActive = checkPatchActive,
+                )
+            } else OutputLinePatcher.replaceReading(
                 output = output.file,
                 line = line,
                 pinyinColumn = format?.codeColumn ?: current.pinyinColumn,
@@ -1712,8 +1756,13 @@ class MainViewModel(
                 checkActive = { activeContext.ensureActive() },
             )
             if (!patched) return@withLock false
-            withContext(NonCancellable) {
-                outputsByFile[fileId] = outputs.mapIndexed { index, item ->
+            var published = false
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                if (zipDetail != null && !outputStillCurrent()) {
+                    if (!isTrackedFile(ownerFileId)) withContext(Dispatchers.IO) { output.file.delete() }
+                    return@withContext
+                }
+                outputsByFile[ownerFileId] = outputs.mapIndexed { index, item ->
                     if (index == 0) item.copy(sizeBytes = item.file.length()) else item
                 }
                 synchronized(ambiguousReadingOverrides) {
@@ -1722,7 +1771,7 @@ class MainViewModel(
                 _state.update { state ->
                     state.copy(
                         files = state.files.map {
-                            if (it.id == fileId) {
+                            if (it.id == ownerFileId) {
                                 it.copy(polyphonicHandled = true, hasOutput = true,
                                     processedAt = if (it.processedAt > 0L) it.processedAt else System.currentTimeMillis(),
                                     meta = formatSize(it.sizeBytes) + " · 已处理")
@@ -1731,8 +1780,9 @@ class MainViewModel(
                     )
                 }
                 persistSession()
+                published = true
             }
-            true
+            published
         }
     }
 

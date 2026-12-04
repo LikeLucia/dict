@@ -172,6 +172,45 @@ data class AmbiguousReading(
     val unavailableOthers: List<String> = emptyList(),
 )
 
+internal data class ZipDetailTarget(val ownerFileId: String, val entryNumber: Int)
+
+internal fun parseZipDetailTarget(fileId: String): ZipDetailTarget? {
+    val separator = fileId.indexOf('/')
+    if (separator <= 0 || separator != fileId.lastIndexOf('/')) return null
+    val owner = fileId.substring(0, separator)
+    if (owner.any { !it.isLetterOrDigit() && it != '-' }) return null
+    val suffix = fileId.substring(separator + 1)
+    val number = suffix.toIntOrNull() ?: return null
+    if (number !in 1..10_000 || suffix != number.toString()) return null
+    return ZipDetailTarget(owner, number)
+}
+
+data class ZipEntryPatchTarget(
+    val entryName: String,
+    val outputLine: Int,
+    val wordColumn: Int,
+    val pinyinColumn: Int,
+    val auxSeparator: String,
+) {
+    companion object {
+        fun fromJsonObject(json: JSONObject): ZipEntryPatchTarget? {
+            val target = ZipEntryPatchTarget(
+                entryName = json.optString("entryName"),
+                outputLine = json.optInt("outputLine"),
+                wordColumn = json.optInt("wordColumn"),
+                pinyinColumn = json.optInt("pinyinColumn"),
+                auxSeparator = json.optString("auxSeparator"),
+            )
+            return target.takeIf {
+                it.entryName.isNotBlank() && it.outputLine > 0 &&
+                    it.wordColumn in 1..128 && it.pinyinColumn in 1..128 &&
+                    it.wordColumn != it.pinyinColumn && it.auxSeparator.length <= 16 &&
+                    it.auxSeparator.none { ch -> ch.code == 10 || ch.code == 13 }
+            }
+        }
+    }
+}
+
 data class AmbiguousEntry(
     val fileName: String,
     val line: Int,
@@ -181,6 +220,7 @@ data class AmbiguousEntry(
     val readings: List<AmbiguousReading> = emptyList(),
     /** Original word from the processed output; used to reject stale detail edits. */
     val word: String = "",
+    val zipTarget: ZipEntryPatchTarget? = null,
 )
 
 data class AmbiguousFileSummary(

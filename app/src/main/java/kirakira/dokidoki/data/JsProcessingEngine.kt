@@ -486,7 +486,7 @@ class JsProcessingEngine(context: Context) : ProcessingEngine {
                     val report = processLines(
                         js, boundedEntry, options, activeZipOut, checkActive, closeInput = false,
                         fileName = file.name + " / " + name, fileId = file.id + "/" + entries,
-                        fileModifiedAt = file.file.lastModified(), detailWriter = writer,
+                        fileModifiedAt = file.file.lastModified(), detailWriter = writer, zipEntryName = name,
                     ) { reportProgress() }
                     activeZipIn.closeEntry()
                     activeZipOut.closeEntry()
@@ -548,12 +548,14 @@ class JsProcessingEngine(context: Context) : ProcessingEngine {
         fileId: String,
         fileModifiedAt: Long,
         detailWriter: AmbiguousDetailWriter,
+        zipEntryName: String? = null,
         onProgress: () -> Unit,
     ): JSONObject {
         var provider: MutableJsStringProvider? = null
         var reader: BufferedLineReader? = null
         try {
             startState(js, options)
+            if (zipEntryName != null) js.evaluate("__st.zipOutputCoordinates = true")
             val activeProvider = lineProvider ?: throw ProcessingException("行数据通道未初始化")
             provider = activeProvider
             val chunkLines = ArrayList<JSONObject>(LINE_CHUNK)
@@ -584,6 +586,9 @@ class JsProcessingEngine(context: Context) : ProcessingEngine {
                     val detailJson = js.evaluate("__takePolyphonicDetails($POLYPHONIC_BATCH)") as? String
                         ?: throw ProcessingException("多音字详情返回为空")
                     val details = JSONArray(detailJson)
+                    if (zipEntryName != null) repeat(details.length()) { index ->
+                        details.optJSONObject(index)?.optJSONObject("zipTarget")?.put("entryName", zipEntryName)
+                    }
                     detailWriter.append(details, fileName, fileId, fileModifiedAt)
                 } while (details.length() == POLYPHONIC_BATCH)
                 activeProvider.text = "[]"

@@ -20,6 +20,10 @@ import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.util.LinkedHashMap
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 internal const val MIN_FREE_SPACE_BYTES = 4L * 1024L * 1024L
 private const val MAX_DETAIL_RECORD_BYTES = 16 * 1024 * 1024
@@ -88,6 +92,7 @@ internal class AmbiguousDetailWriter(private val directory: File) : AutoCloseabl
                 put("message", "多音字：$word（" + characters.joinToString("、") + "）")
                 put("pinyin", detail.optString("pinyin"))
                 put("readings", readings)
+                detail.optJSONObject("zipTarget")?.let { put("zipTarget", it) }
             }, fileName, fileId, modifiedAt)
         }
     }
@@ -242,6 +247,91 @@ internal object OutputLinePatcher {
             return true
         } finally {
             if (temp.exists()) temp.delete()
+        }
+    }
+
+    fun replaceZipReading(
+        output: File,
+        entryNumber: Int,
+        target: ZipEntryPatchTarget,
+        syllableIndex: Int,
+        reading: String,
+        replacementValue: String,
+        expectedValue: String,
+        expectedWord: String,
+        checkActive: () -> Unit = {},
+    ): Boolean {
+        if (!output.isFile || entryNumber !in 1..10_000 || expectedValue.isBlank() || expectedWord.isBlank()) return false
+        val parent = output.parentFile ?: return false
+        val extracted = File.createTempFile("dict-zip-entry-", ".tmp", parent)
+        var rebuilt: File? = null
+        try {
+            var totalBytes = 0L
+            fun copyChecked(input: InputStream, destination: OutputStream, size: Long = -1L, crc: Long = -1L) {
+                var entryBytes = 0L
+                val checksum = CRC32()
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    checkActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    entryBytes += count
+                    totalBytes += count
+                    if (entryBytes > 512L * 1024L * 1024L || totalBytes > 1024L * 1024L * 1024L) {
+                        throw java.io.IOException("ZIP 替换超过安全解压预算，原文件未修改")
+                    }
+                    checksum.update(buffer, 0, count)
+                    destination.write(buffer, 0, count)
+                }
+                if ((size >= 0L && entryBytes != size) || (crc >= 0L && checksum.value != crc)) {
+                    throw java.io.IOException("ZIP 条目长度或 CRC 校验失败，原文件未修改")
+                }
+            }
+            ZipFile(output, StandardCharsets.UTF_8).use { source ->
+                val entries = source.entries().asSequence().take(10_001).toList()
+                if (entries.size > 10_000) throw java.io.IOException("ZIP 条目数超过安全预算")
+                val selected = entries.getOrNull(entryNumber - 1) ?: return false
+                if (selected.isDirectory || selected.name != target.entryName) return false
+                BufferedOutputStream(SpaceCheckingOutputStream(FileOutputStream(extracted), parent), 64 * 1024).use { sink ->
+                    source.getInputStream(selected).use { input -> copyChecked(input, sink, selected.size, selected.crc) }
+                }
+                if (!replaceReading(
+                        output = extracted, line = target.outputLine,
+                        pinyinColumn = target.pinyinColumn, wordColumn = target.wordColumn,
+                        syllableIndex = syllableIndex, reading = reading,
+                        auxSeparator = target.auxSeparator,
+                        replacementValue = replacementValue, expectedValue = expectedValue,
+                        expectedWord = expectedWord, checkActive = checkActive,
+                    )) return false
+                checkActive()
+                val archive = File.createTempFile("dict-zip-patch-", ".tmp", parent)
+                rebuilt = archive
+                totalBytes = 0L
+                ZipOutputStream(BufferedOutputStream(SpaceCheckingOutputStream(FileOutputStream(archive), parent), 64 * 1024), StandardCharsets.UTF_8).use { destination ->
+                    source.comment?.let { destination.setComment(it) }
+                    entries.forEachIndexed { index, entry ->
+                        checkActive()
+                        val copied = ZipEntry(entry.name).apply {
+                            if (entry.time >= 0L) time = entry.time
+                            comment = entry.comment
+                            extra = entry.extra
+                        }
+                        destination.putNextEntry(copied)
+                        if (index == entryNumber - 1) {
+                            FileInputStream(extracted).use { input -> copyChecked(input, destination) }
+                        } else {
+                            source.getInputStream(entry).use { input -> copyChecked(input, destination, entry.size, entry.crc) }
+                        }
+                        destination.closeEntry()
+                    }
+                }
+            }
+            checkActive()
+            commitAtomically(output, requireNotNull(rebuilt), parent, checkActive)
+            return true
+        } finally {
+            extracted.delete()
+            rebuilt?.delete()
         }
     }
 
@@ -425,6 +515,34 @@ internal object AmbiguousDetailReader {
         return AmbiguousDetailPage(found, null)
     }
 
+    fun findEntry(
+        summary: AmbiguousFileSummary,
+        line: Int,
+        word: String,
+        checkActive: () -> Unit = {},
+    ): AmbiguousEntry? {
+        if (line < 1 || summary.count <= 0) return null
+        val dataOffset = RandomAccessFile(summary.indexPath, "r").use { index ->
+            index.seek(summary.startIndex.toLong() * JSONL_INDEX_RECORD_BYTES)
+            index.readLong()
+        }
+        var found: AmbiguousEntry? = null
+        FileInputStream(summary.dataPath).use { file ->
+            file.channel.position(dataOffset)
+            val input = BufferedInputStream(file, 64 * 1024)
+            repeat(summary.count) {
+                checkActive()
+                val entry = decodeEntry(String(readRecord(input), StandardCharsets.UTF_8))
+                if (entry.fileId != summary.fileId) throw java.io.IOException("多音字详情与词库不匹配")
+                if (entry.line == line) {
+                    if (found != null || entry.word != word) return null
+                    found = entry
+                }
+            }
+        }
+        return found
+    }
+
     private fun readRecord(input: InputStream): ByteArray {
         val bytes = ByteArrayOutputStream(512)
         while (true) {
@@ -464,6 +582,7 @@ internal object AmbiguousDetailReader {
             fileName = item.optString("fileName"), line = item.optInt("line"), message = item.optString("message"),
             fileId = item.optString("fileId"), pinyin = item.optString("pinyin"), readings = readings,
             word = item.optString("word"),
+            zipTarget = item.optJSONObject("zipTarget")?.let { ZipEntryPatchTarget.fromJsonObject(it) },
         )
     }
 

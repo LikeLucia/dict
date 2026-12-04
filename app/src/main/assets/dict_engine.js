@@ -373,7 +373,7 @@ function applyZiReadings(word,syllables,toneType){
  return syllables.map(function(s,i){
   const ch=chars[i];if(!isPolyphonicChar(ch))return s;
   const best=bestZiReading(ch);if(!best)return s;
-  return toneType==='none'?pinyinPro.convert(best,{format:'toneNone'}):best;
+  return toneType==='none'?pinyinPro.convert(best,{format:'toneNone'}).replace(/ü/g,'v'):best;
  });
 }
 function generateSyllables(word,st){
@@ -653,6 +653,17 @@ function canonicalReading(reading){
  const symbol=pinyinPro.convert(String(reading).toLowerCase().replace(/v/g,'ü'),{format:'numToSymbol'});
  return 'ā'.normalize('NFC')==='ā'?symbol.normalize('NFC'):symbol;
 }
+function zipOutputDetail(st,word,output,layout,p,detail){
+ if(!st.zipOutputCoordinates)return detail;
+ const w=layout.w+((!layout.has||layout.insertAt)&&p<=layout.w?1:0),fields=output.split('	');
+ if(w<0||p<0||w===p||w>=128||p>=128||p>=fields.length||(fields[w]||'').replace(/^﻿/,'')!==word)return detail;
+ const readings=detail.readings.map(reading=>{
+  const replacementValues={};
+  for(const value of [reading.used,...reading.others])if(value)replacementValues[value]=__formatSpecialReading(value,st.opt.toneType);
+  return {...reading,replacementValues};
+ });
+ return {...detail,readings,zipTarget:{outputLine:(st.zipOutputLines||0)+1,wordColumn:w+1,pinyinColumn:p+1,auxSeparator:st.opt.aux}};
+}
 function notePolyphonic(st,word,output,layout,generated){
  const chars=Array.from(word);if(!generated||chars.length<2)return;
  const hits=chars.filter(isPolyphonicChar);if(!hits.length)return;
@@ -679,7 +690,7 @@ function notePolyphonic(st,word,output,layout,generated){
    const others=all.filter(function(x){return canonicalReading(x)!==excluded});
    readings.push({character:u.text,index:ti,used:used,others:others,toneUnspecified:!!used&&!generated&&!all.some(function(x){return canonicalReading(x)===symbol})});
   }
-  st.polyphonicDetails.push({line:st.no,word:word,characters:unique,pinyin:mixed?code:'',readings:readings});
+  st.polyphonicDetails.push(zipOutputDetail(st,word,output,layout,p,{line:st.no,word:word,characters:unique,pinyin:mixed?code:'',readings:readings}));
   return;
  }
  const tokens=code.trim().split(/ +/).filter(Boolean).map(x=>x.split(st.opt.aux)[0]);
@@ -693,7 +704,7 @@ function notePolyphonic(st,word,output,layout,generated){
   const others=all.filter(x=>canonicalReading(x)!==excluded);
   readings.push({character:ch,index:i,used:used,others:others,toneUnspecified:!!used&&!generated&&!all.some(x=>canonicalReading(x)===symbol)});
  }
- st.polyphonicDetails.push({line:st.no,word:word,characters:unique,pinyin:valid?tokens.join(' '):'',readings:readings});
+ st.polyphonicDetails.push(zipOutputDetail(st,word,output,layout,p,{line:st.no,word:word,characters:unique,pinyin:valid?tokens.join(' '):'',readings:readings}));
 }
 const DEFAULT_WEIGHT='120';
 function padDeclaredFields(fields,layout,no){
@@ -825,11 +836,12 @@ function autoConvert(raw,st,delimiter=''){
 }
 function convertLine(raw,st,delimiter=''){
  if(st.opt.specialFormat)return specialConvertLine(raw,st);
- const out=autoConvert(raw,st,delimiter),tab=String.fromCharCode(9);
+ let out=autoConvert(raw,st,delimiter);const tab=String.fromCharCode(9);
  if(st.opt.sep==='space'&&out!=null&&!st.layout&&!raw.includes(tab)&&!out.includes(String.fromCharCode(10))&&!out.includes(String.fromCharCode(13))){
   const fields=out.split(tab);
-  if(fields.every(field=>field!==''&&field.trim()===field&&field.indexOf(' ')<0))return fields.join(' ');
+  if(fields.every(field=>field!==''&&field.trim()===field&&field.indexOf(' ')<0))out=fields.join(' ');
  }
+ if(st.zipOutputCoordinates&&out!==null)st.zipOutputLines=(st.zipOutputLines||0)+(out.match(/\r\n|\r|\n/g)||[]).length+1;
  return out;
 }
 
