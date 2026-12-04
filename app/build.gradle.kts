@@ -10,6 +10,7 @@ val versionPropertiesFile = rootProject.file("version.properties")
 val versionProperties = Properties().apply {
     versionPropertiesFile.inputStream().use { load(it) }
 }
+val cloudPreviewBuild = providers.environmentVariable("CLOUD_PREVIEW_BUILD").orNull == "true"
 val isCiBuild = !System.getenv("CI").isNullOrBlank() || !System.getenv("GITHUB_ACTIONS").isNullOrBlank()
 val buildsApk = gradle.startParameter.taskNames.any { requested ->
     val taskName = requested.substringAfterLast(':')
@@ -33,7 +34,8 @@ android {
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "kirakira.dokidoki"
+        applicationId = if (cloudPreviewBuild) "kirakira.dokidoki.cloudpreview" else "kirakira.dokidoki"
+        manifestPlaceholders["appLabel"] = if (cloudPreviewBuild) "kirakira 云端预览" else "kirakira"
         minSdk = 33
         targetSdk = 37
         versionCode = buildVersionCode
