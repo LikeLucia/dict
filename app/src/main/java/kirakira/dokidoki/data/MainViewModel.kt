@@ -1578,10 +1578,10 @@ class MainViewModel(
                 if (pendingExport === exportTarget) pendingExport = null
                 if (saved.failedFiles.isEmpty()) markExported(exportTarget)
                 _state.update { state ->
-                    state.copy(message = saved.cleanupWarning ?: if (sourceWriteback) {
-                        "已导出：" + saved.locationLabel
+                    state.copy(message = saved.cleanupWarning ?: if (sourceWriteback && exportTarget.entries.size > 1) {
+                        "已导出"
                     } else {
-                        "已导出：" + saved.locationLabel + "/" + saved.fileName
+                        "已导出：" + saved.locationLabel
                     })
                 }
                 viewModelScope.launch { persistSession() }

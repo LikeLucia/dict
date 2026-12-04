@@ -281,7 +281,7 @@ fun SettingsScreen(
                     onClick = { openedMenu = SettingsMenu.EXPORT_CONFLICT },
                 )
                 BasicComponent(
-                    title = "文件多选导出",
+                    title = "批量文件导出",
                     insideMargin = PaddingValues(start = 10.dp, top = 14.dp, end = 16.dp, bottom = 14.dp),
                     holdDownState = openedMenu == SettingsMenu.MULTI_FILE_EXPORT,
                     role = Role.DropdownList,
