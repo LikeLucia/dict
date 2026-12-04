@@ -30,6 +30,10 @@ data class SavedSettings(
     /** 报告页多音字卡片的排序方式，与词库页分开保存。 */
     val reportSortMode: FileSortMode = FileSortMode.NAME,
     val reportSortDescending: Boolean = false,
+    val sourceDirectoryUri: String? = null,
+    val sourceDirectoryName: String = "未选择",
+    val exportPathMode: ExportPathMode = ExportPathMode.CUSTOM,
+    val exportToSourceDirectory: Boolean = false,
     val exportDirectoryUri: String? = null,
     val exportDirectoryName: String = "Download",
     val exportConflictMode: ExportConflictMode = ExportConflictMode.RENAME,
@@ -73,6 +77,10 @@ class ThemeStore(private val context: Context) {
     private val sortDescendingKey = booleanPreferencesKey("sort_descending")
     private val reportSortModeKey = stringPreferencesKey("report_sort_mode")
     private val reportSortDescendingKey = booleanPreferencesKey("report_sort_descending")
+    private val sourceDirectoryUriKey = stringPreferencesKey("source_directory_uri")
+    private val sourceDirectoryNameKey = stringPreferencesKey("source_directory_name")
+    private val exportPathModeKey = stringPreferencesKey("export_path_mode")
+    private val exportToSourceDirectoryKey = booleanPreferencesKey("export_to_source_directory")
     private val exportDirectoryUriKey = stringPreferencesKey("export_directory_uri")
     private val exportDirectoryNameKey = stringPreferencesKey("export_directory_name")
     private val exportConflictModeKey = stringPreferencesKey("export_conflict_mode")
@@ -113,6 +121,12 @@ class ThemeStore(private val context: Context) {
         reportSortMode = FileSortMode.entries.firstOrNull { it.name == this[reportSortModeKey] }
             ?: FileSortMode.NAME,
         reportSortDescending = this[reportSortDescendingKey] ?: false,
+        sourceDirectoryUri = this[sourceDirectoryUriKey],
+        sourceDirectoryName = this[sourceDirectoryNameKey]?.takeIf { it.isNotBlank() } ?: "未选择",
+        exportPathMode = ExportPathMode.entries.firstOrNull { it.name == this[exportPathModeKey] }
+            ?: if (this[exportToSourceDirectoryKey] == true) ExportPathMode.SOURCE else ExportPathMode.CUSTOM,
+        exportToSourceDirectory = ExportPathMode.entries.firstOrNull { it.name == this[exportPathModeKey] }
+            ?.let { it == ExportPathMode.SOURCE } ?: (this[exportToSourceDirectoryKey] ?: false),
         exportDirectoryUri = this[exportDirectoryUriKey],
         exportDirectoryName = this[exportDirectoryNameKey]?.takeIf { it.isNotBlank() } ?: "Download",
         exportConflictMode = ExportConflictMode.entries.firstOrNull { it.name == this[exportConflictModeKey] }
@@ -185,6 +199,20 @@ class ThemeStore(private val context: Context) {
 
     suspend fun setReportSortDescending(descending: Boolean) {
         context.settingsDataStore.edit { it[reportSortDescendingKey] = descending }
+    }
+
+    suspend fun setSourceDirectory(uri: String, name: String) {
+        context.settingsDataStore.edit {
+            it[sourceDirectoryUriKey] = uri
+            it[sourceDirectoryNameKey] = name
+        }
+    }
+
+    suspend fun setExportPathMode(mode: ExportPathMode) {
+        context.settingsDataStore.edit {
+            it[exportPathModeKey] = mode.name
+            it[exportToSourceDirectoryKey] = mode == ExportPathMode.SOURCE
+        }
     }
 
     suspend fun setExportDirectory(uri: String?, name: String) {

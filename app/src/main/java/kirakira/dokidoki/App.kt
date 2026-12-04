@@ -1,7 +1,11 @@
 package kirakira.dokidoki
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.Settings
 import android.view.RoundedCorner
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -61,6 +65,7 @@ import kirakira.dokidoki.data.ambiguityGroups
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.ExportConflictMode
 import kirakira.dokidoki.data.ExportPayload
+import kirakira.dokidoki.data.ExportPathMode
 import kirakira.dokidoki.data.InputEncoding
 import kirakira.dokidoki.data.ToneMode
 import kirakira.dokidoki.data.MainViewModel
@@ -157,6 +162,7 @@ fun DictApp(viewModel: MainViewModel) {
         }
         var showDeleteConfirm by remember { mutableStateOf(false) }
         var showExportZipDialog by remember { mutableStateOf(false) }
+        var pendingExportPathMode by remember { mutableStateOf<ExportPathMode?>(null) }
         var pendingBatchExport by remember { mutableStateOf<ExportPayload?>(null) }
         var detailFileId by remember { mutableStateOf<String?>(null) }
         var aboutOpen by remember { mutableStateOf(false) }
@@ -169,6 +175,14 @@ fun DictApp(viewModel: MainViewModel) {
         }
         val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
             if (uri != null) viewModel.exportTo(context.contentResolver, uri)
+        }
+        val allFilesAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val requestedMode = pendingExportPathMode
+            pendingExportPathMode = null
+            if (requestedMode != null) {
+                if (Environment.isExternalStorageManager()) viewModel.setExportPathMode(requestedMode)
+                else Toast.makeText(context, "未开启所有文件访问权限，导出方式未更改", Toast.LENGTH_SHORT).show()
+            }
         }
         val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) viewModel.setExportDirectory(uri)
@@ -188,7 +202,9 @@ fun DictApp(viewModel: MainViewModel) {
             if (payload == null) {
                 Toast.makeText(context, "所选词库没有可导出的处理结果", Toast.LENGTH_SHORT).show()
             } else {
-                if (payload.entries.size > 1) {
+                if (payload.entries.size > 1 && state.exportToSourceDirectory) {
+                    startExport(payload, false)
+                } else if (payload.entries.size > 1) {
                     when (state.multiFileExportMode) {
                         MultiFileExportMode.ASK -> {
                             pendingBatchExport = payload
@@ -399,6 +415,23 @@ fun DictApp(viewModel: MainViewModel) {
                                                                 ?: Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload")
                                                             runCatching { folderLauncher.launch(initial) }
                                                                 .onFailure { folderLauncher.launch(null) }
+                                                        },
+                                                        onSetExportPathMode = { mode ->
+                                                            if (mode != ExportPathMode.SOURCE || Environment.isExternalStorageManager()) {
+                                                                viewModel.setExportPathMode(mode)
+                                                            } else {
+                                                                pendingExportPathMode = mode
+                                                                Toast.makeText(context, "请在系统页面开启 kirakira 的所有文件访问权限后返回", Toast.LENGTH_LONG).show()
+                                                                val appSettings = Intent(
+                                                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                                    Uri.parse("package:" + context.packageName),
+                                                                )
+                                                                runCatching { allFilesAccessLauncher.launch(appSettings) }
+                                                                    .onFailure {
+                                                                        pendingExportPathMode = null
+                                                                        Toast.makeText(context, "无法打开系统权限页面", Toast.LENGTH_SHORT).show()
+                                                                    }
+                                                            }
                                                         },
                                                         onAbout = { aboutOpen = true },
                                                         onOpenThemeSettings = { themeSettingsOpen = true },

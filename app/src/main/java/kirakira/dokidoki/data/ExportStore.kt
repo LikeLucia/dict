@@ -10,7 +10,9 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
+import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.OutputStream
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -20,6 +22,7 @@ data class ExportWriteResult(
     val fileName: String,
     val locationLabel: String,
     val cleanupWarning: String? = null,
+    val failedFiles: List<String> = emptyList(),
 )
 
 class ExportStore(private val context: Context) {
@@ -27,6 +30,9 @@ class ExportStore(private val context: Context) {
         get() = context.contentResolver
 
     fun canWriteDefaultDownload(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    fun canWriteSourcePaths(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+        Environment.isExternalStorageManager()
 
     fun directoryName(uri: Uri): String? {
         val displayName = runCatching {
@@ -53,18 +59,113 @@ class ExportStore(private val context: Context) {
         directoryUri: String?,
         directoryName: String,
         conflictMode: ExportConflictMode,
+        destinationDocumentId: String? = null,
     ): ExportWriteResult {
         val name = ExportNaming.safeName(payload.name)
         val safePayload = if (name == payload.name) payload else payload.copy(name = name)
         return if (!safePayload.asZip) {
-            saveAsFiles(safePayload, directoryUri, directoryName, conflictMode)
+            saveAsFiles(safePayload, directoryUri, directoryName, conflictMode, destinationDocumentId)
         } else if (directoryUri != null) {
-            saveToTree(Uri.parse(directoryUri), safePayload, directoryName, conflictMode)
+            saveToTree(Uri.parse(directoryUri), safePayload, directoryName, conflictMode, destinationDocumentId)
         } else {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 error("当前系统需要选择保存位置")
             }
             saveToDownloads(safePayload, conflictMode)
+        }
+    }
+
+    fun saveToSourceDirectory(
+        payload: ExportPayload,
+        directoryPath: String,
+        conflictMode: ExportConflictMode,
+    ): ExportWriteResult {
+        require(payload.entries.size == 1) { "原路径导出必须逐个写入文件" }
+        if (!canWriteSourcePaths()) throw SecurityException("需要开启所有文件访问权限")
+        val directory = resolveSharedStorageDirectory(directoryPath)
+        val listed = directory.listFiles() ?: error("无法读取原文件夹")
+        val existingNames = listed.map { it.name }.toMutableSet()
+        val directories = listed.filter { it.isDirectory }.map { it.name }.toSet()
+        val safeName = ExportNaming.safeName(payload.name)
+        val finalName = when (conflictMode) {
+            ExportConflictMode.OVERWRITE ->
+                if (safeName in directories) ExportNaming.uniqueName(safeName, existingNames) else safeName
+            ExportConflictMode.RENAME -> ExportNaming.uniqueName(safeName, existingNames)
+        }
+        val temporary = createTemporaryFile(directory, safeName, existingNames)
+        var backup: File? = null
+        var newFileSaved = false
+        try {
+            FileOutputStream(temporary).use { output ->
+                writePayload(payload.copy(name = safeName), output)
+                output.flush()
+                output.fd.sync()
+            }
+
+            val target = File(directory, finalName)
+            if (conflictMode == ExportConflictMode.OVERWRITE && target.exists()) {
+                backup = moveToUniqueBackup(target, directory, existingNames + temporary.name)
+            }
+            java.nio.file.Files.move(temporary.toPath(), target.toPath())
+            newFileSaved = true
+            val warning = backup?.let {
+                if (it.delete()) null else "新文件已保存；旧同名文件清理失败，旧副本仍保留：" + it.name
+            }
+            return ExportWriteResult(finalName, directory.path, warning)
+        } catch (error: Throwable) {
+            runCatching { java.nio.file.Files.deleteIfExists(temporary.toPath()) }
+            val old = backup
+            if (old != null && !newFileSaved) {
+                val target = File(directory, finalName)
+                if (!target.exists()) runCatching { java.nio.file.Files.move(old.toPath(), target.toPath()) }
+            }
+            throw error
+        }
+    }
+
+    private fun resolveSharedStorageDirectory(path: String): File {
+        val requested = File(path).canonicalFile
+        val roots = sharedStorageRoots()
+        val root = roots.firstOrNull { requested.path == it.path || requested.path.startsWith(it.path + File.separator) }
+            ?: error("原路径不在可访问的共享存储中")
+        val relative = requested.relativeTo(root).invariantSeparatorsPath
+        if (relative == "Android" || relative.startsWith("Android/")) {
+            throw SecurityException("Android 系统目录受系统限制，无法写入")
+        }
+        if (!requested.isDirectory) error("原文件夹已不存在或无法访问")
+        if (!requested.canWrite()) throw SecurityException("无法写入原文件夹")
+        return requested
+    }
+
+    private fun sharedStorageRoots(): List<File> {
+        val roots = mutableListOf<File>()
+        runCatching { Environment.getExternalStorageDirectory().canonicalFile }.getOrNull()?.let(roots::add)
+        context.getExternalFilesDirs(null).filterNotNull().forEach { appFiles ->
+            var root: File? = runCatching { appFiles.canonicalFile }.getOrNull()
+            repeat(4) { root = root?.parentFile }
+            root?.takeIf { it.isDirectory }?.let { candidate ->
+                if (roots.none { it.path == candidate.path }) roots.add(candidate)
+            }
+        }
+        return roots
+    }
+
+    private fun createTemporaryFile(directory: File, name: String, existing: Set<String>): File {
+        while (true) {
+            val candidate = File(directory, temporaryName(name, existing))
+            if (candidate.createNewFile()) return candidate
+        }
+    }
+
+    private fun moveToUniqueBackup(source: File, directory: File, occupied: Collection<String>): File {
+        while (true) {
+            val candidate = File(directory, temporaryName(source.name + ".backup", occupied))
+            try {
+                java.nio.file.Files.move(source.toPath(), candidate.toPath())
+                return candidate
+            } catch (_: java.nio.file.FileAlreadyExistsException) {
+                // Retry with a fresh random backup name if another writer collided.
+            }
         }
     }
 
@@ -112,6 +213,7 @@ class ExportStore(private val context: Context) {
         directoryUri: String?,
         directoryName: String,
         conflictMode: ExportConflictMode,
+        destinationDocumentId: String?,
     ): ExportWriteResult {
         val results = payload.entries.map { entry ->
             save(
@@ -124,6 +226,7 @@ class ExportStore(private val context: Context) {
                 directoryUri,
                 directoryName,
                 conflictMode,
+                destinationDocumentId,
             )
         }
         if (results.size == 1) return results.first()
@@ -140,10 +243,12 @@ class ExportStore(private val context: Context) {
         payload: ExportPayload,
         directoryName: String,
         conflictMode: ExportConflictMode,
+        destinationDocumentId: String?,
     ): ExportWriteResult {
         val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
-        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocumentId)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocumentId)
+        val parentDocumentId = destinationDocumentId ?: treeDocumentId
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocumentId)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
         val existing = linkedMapOf<String, String>()
         val directories = linkedSetOf<String>()
         resolver.query(

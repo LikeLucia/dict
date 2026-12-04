@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import kirakira.dokidoki.data.AuxType
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.ExportConflictMode
+import kirakira.dokidoki.data.ExportPathMode
 import kirakira.dokidoki.data.InputEncoding
 import kirakira.dokidoki.data.MultiFileExportMode
 import kirakira.dokidoki.data.ProcessMode
@@ -80,7 +81,7 @@ import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 
-enum class SettingsMenu { THEME, AUX_TYPE, TONE, INPUT_ENCODING, EXPORT_CONFLICT, MULTI_FILE_EXPORT }
+enum class SettingsMenu { THEME, AUX_TYPE, TONE, INPUT_ENCODING, EXPORT_PATH_MODE, EXPORT_CONFLICT, MULTI_FILE_EXPORT }
 
 @Composable
 fun SettingsScreen(
@@ -96,6 +97,7 @@ fun SettingsScreen(
     onSetColumns: (Int, Int) -> Unit,
     onSetWeight: (Int) -> Unit,
     onPickExportDirectory: () -> Unit,
+    onSetExportPathMode: (ExportPathMode) -> Unit,
     onAbout: () -> Unit,
     onOpenThemeSettings: () -> Unit,
     onOpenSpecialFormats: () -> Unit,
@@ -107,6 +109,7 @@ fun SettingsScreen(
     val auxAnchor = rememberGlassPopupAnchor()
     val toneAnchor = rememberGlassPopupAnchor()
     val encodingAnchor = rememberGlassPopupAnchor()
+    val exportPathModeAnchor = rememberGlassPopupAnchor()
     val exportConflictAnchor = rememberGlassPopupAnchor()
     val multiFileExportAnchor = rememberGlassPopupAnchor()
     val backdrop = LocalBarBackdrop.current?.rawBackdrop
@@ -251,12 +254,23 @@ fun SettingsScreen(
         ) {
             Column(Modifier.fillMaxWidth()) {
                 SettingsRow(
-                    title = "导出路径",
-                    value = state.exportDirectoryName,
+                    title = "导出方式",
+                    value = state.exportPathMode.label,
                     valueColor = p.accent,
-                    upDownArrow = false,
-                    onClick = onPickExportDirectory,
+                    holdDownState = openedMenu == SettingsMenu.EXPORT_PATH_MODE,
+                    useMiuixDropdownArrow = true,
+                    dropdownAnchor = exportPathModeAnchor,
+                    onClick = { openedMenu = SettingsMenu.EXPORT_PATH_MODE },
                 )
+                if (state.exportPathMode == ExportPathMode.CUSTOM) {
+                    SettingsRow(
+                        title = "导出路径",
+                        value = state.exportDirectoryName,
+                        valueColor = p.accent,
+                        upDownArrow = false,
+                        onClick = onPickExportDirectory,
+                    )
+                }
                 SettingsRow(
                     title = "同名文件",
                     value = state.exportConflictMode.label,
@@ -267,7 +281,7 @@ fun SettingsScreen(
                     onClick = { openedMenu = SettingsMenu.EXPORT_CONFLICT },
                 )
                 BasicComponent(
-                    title = "文件多选导出",
+                    title = "批量文件导出",
                     insideMargin = PaddingValues(start = 10.dp, top = 14.dp, end = 16.dp, bottom = 14.dp),
                     holdDownState = openedMenu == SettingsMenu.MULTI_FILE_EXPORT,
                     role = Role.DropdownList,
@@ -360,6 +374,16 @@ fun SettingsScreen(
             onDismissRequest = { openedMenu = null }, anchor = encodingAnchor,
             anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
             entries = glassSettingsEntries(InputEncoding.entries.map { it.label }, state.inputEncoding.ordinal) { onSetInputEncoding(InputEncoding.entries[it]) },
+            backdrop = backdrop, horizontalAlignment = Alignment.End,
+            collapseOnSelection = true,
+        )
+        GlassIconDropdownMenu(
+            show = openedMenu == SettingsMenu.EXPORT_PATH_MODE,
+            onDismissRequest = { openedMenu = null }, anchor = exportPathModeAnchor,
+            anchorContent = { GlassDropdownArrow(MiuixTheme.colorScheme.onSurfaceVariantActions) },
+            entries = glassSettingsEntries(ExportPathMode.entries.map { it.label }, state.exportPathMode.ordinal) {
+                onSetExportPathMode(ExportPathMode.entries[it])
+            },
             backdrop = backdrop, horizontalAlignment = Alignment.End,
             collapseOnSelection = true,
         )

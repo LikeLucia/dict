@@ -97,6 +97,11 @@ enum class InputEncoding(val label: String, val engineValue: String) {
     GB18030("GB18030", "GB18030"),
 }
 
+enum class ExportPathMode(val label: String) {
+    SOURCE("导出原路径"),
+    CUSTOM("指定目录"),
+}
+
 enum class ExportConflictMode(val label: String) {
     OVERWRITE("覆盖原文件"),
     RENAME("不覆盖，自动加序号"),
@@ -130,9 +135,18 @@ data class ProcessOptions(
     val specialFormat: SpecialDictionaryFormat? = null,
 )
 
+data class SourceDirectoryLocation(
+    val treeUri: String,
+    val parentDocumentId: String,
+    val relativePath: String = "",
+    /** Canonical shared-storage parent for local document URIs; null for legacy SAF-only entries. */
+    val localDirectoryPath: String? = null,
+)
+
 data class ExportEntry(
     val name: String,
     val file: File,
+    val sourceDirectory: SourceDirectoryLocation? = null,
 )
 
 data class ExportPayload(
@@ -305,6 +319,10 @@ data class DictUiState(
     /** 报告页多音字卡片的排序方式，与词库页相互独立。 */
     val reportSortMode: FileSortMode = FileSortMode.NAME,
     val reportSortDescending: Boolean = false,
+    val sourceDirectoryUri: String? = null,
+    val sourceDirectoryName: String = "未选择",
+    val exportPathMode: ExportPathMode = ExportPathMode.CUSTOM,
+    val exportToSourceDirectory: Boolean = false,
     val exportDirectoryUri: String? = null,
     val exportDirectoryName: String = "Download",
     val exportConflictMode: ExportConflictMode = ExportConflictMode.RENAME,
@@ -344,6 +362,8 @@ data class DictFile(
     val specialFormat: SpecialDictionaryFormat? = null,
     /** 导入时间（毫秒时间戳）；0 表示旧记录或时间未知，不使用源文件修改时间代替。 */
     val importedAt: Long = 0L,
+    /** SAF 目录授权与原文件父目录，供处理后回写到来源文件夹。 */
+    val sourceDirectory: SourceDirectoryLocation? = null,
 )
 
 enum class FileStatus(val label: String, val highlighted: Boolean) {
