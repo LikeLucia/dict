@@ -1,0 +1,563 @@
+package kirakira.dokidoki.data.cloud
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.Locale
+import java.util.concurrent.CancellationException
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** Blocking IO; callers must use an IO dispatcher. No credentials or signed URLs enter progress/error text. */
+class GitHubCloudClient(
+    token: String = "",
+    private val onProgress: (String) -> Unit = {},
+    private val checkCancelled: () -> Unit = {},
+) {
+    private val accessToken = token.trim()
+    private val plans = IdentityHashMap<UploadPreview, UploadPlan>()
+
+    init {
+        require(accessToken.length <= 4096 && accessToken.none { it.isWhitespace() || Character.isISOControl(it) }) {
+            "Token格式无效"
+        }
+    }
+
+    fun releaseAssets(repository: String, tag: String = "latest"): List<RemoteAsset> = guarded {
+        val repo = CloudChecks.repository(repository)
+        val endpoint = if (tag == "latest") "latest" else "tags/" + CloudChecks.segment(CloudChecks.ref(tag))
+        onProgress("读取GitHub发行资源")
+        val json = apiObject("GET", "/repos/$repo/releases/$endpoint")
+        val assets = json.getJSONArray("assets")
+        List(assets.length()) { index ->
+            val asset = assets.getJSONObject(index)
+            val name = SafePackage.safeRelativePath(asset.getString("name"))
+            if ('/' in name) throw CloudException("发行资源文件名不安全")
+            val id = asset.getLong("id")
+            val size = asset.optLong("size", 0)
+            if (id <= 0 || size < 0) throw CloudException("GitHub资源元数据无效")
+            val digest = asset.optString("digest", "")
+            val sha = if (digest.startsWith("sha256:", true)) validSha256(digest.substringAfter(':')) else null
+            RemoteAsset(name, "$API/repos/$repo/releases/assets/$id", size, sha)
+        }
+    }
+
+    /** Metadata and subsequent raw bytes both use the fixed GitHub API, never download_url with a token. */
+    fun repositoryFile(repository: String, ref: String, path: String): RemoteAsset = guarded {
+        val repo = CloudChecks.repository(repository)
+        val safePath = SafePackage.safeRelativePath(path)
+        val reference = CloudChecks.ref(ref)
+        val endpoint = "/repos/$repo/contents/${CloudChecks.path(safePath)}?ref=${CloudChecks.segment(reference)}"
+        val json = apiObject("GET", endpoint)
+        if (json.optString("type") != "file") throw CloudException("目标不是普通仓库文件")
+        val size = json.getLong("size")
+        if (size < 0) throw CloudException("仓库文件大小无效")
+        RemoteAsset(safePath.substringAfterLast('/'), API + endpoint, size)
+    }
+
+    /** Retain this exact preview and this client instance until the user confirms the preview. */
+    @Synchronized
+    fun previewUpload(location: GitHubLocation, files: Map<String, File>, lastCommit: String?): UploadPreview = guarded {
+        val info = privateRepository(CloudChecks.repository(location.repository))
+        val target = target(location, info)
+        val previous = lastCommit?.let(CloudChecks::commit)
+        onProgress("核对本地快照与私有仓库")
+        val head = currentHead(target.repository, target.branch)
+        val remote = remoteSnapshot(target, head)
+        val local = localSnapshot(files)
+        checkStructure(local.keys, remote)
+        val added = local.keys.filter { it !in remote.files }.sorted()
+        val changed = local.keys.filter { remote.files[it]?.sha?.let { sha -> sha != local.getValue(it).blob } == true }.sorted()
+        val unchanged = local.size - added.size - changed.size
+        val remoteOnly = (remote.files.keys - local.keys).sorted()
+        // Deliberately conservative: changed remote history needs explicit UI confirmation, not a guessed merge.
+        val conflicts = when {
+            head == null || head == previous -> emptyList()
+            previous == null -> changed
+            else -> (added + changed).sorted()
+        }
+        if (currentHead(target.repository, target.branch) != head) throw staleRemote()
+        val preview = UploadPreview(
+            target.branch, head, frozen(added), frozen(changed), unchanged, frozen(remoteOnly), frozen(conflicts),
+        )
+        if (plans.size >= 8) plans.clear()
+        plans[preview] = UploadPlan(target, head, remote.rootTree, local, added, changed, unchanged, remoteOnly, conflicts)
+        preview
+    }
+
+    /** Calling this authorizes the current preview's conflict overwrites; remote-only files are NEVER deleted. */
+    @Synchronized
+    fun upload(location: GitHubLocation, files: Map<String, File>, preview: UploadPreview): UploadResult = guarded {
+        val plan = plans[preview] ?: throw CloudException("预览已失效，请使用同一客户端重新预览")
+        if (preview.branch != plan.target.branch || preview.head != plan.head || preview.added != plan.added ||
+            preview.changed != plan.changed || preview.unchanged != plan.unchanged ||
+            preview.remoteOnly != plan.remoteOnly || preview.conflicts != plan.conflicts) throw CloudException("预览已变化，请重新预览")
+        val info = privateRepository(CloudChecks.repository(location.repository))
+        if (target(location, info) != plan.target) throw CloudException("上传目标已变化，请重新预览")
+        verifyLocal(files, plan.local)
+        if (currentHead(plan.target.repository, plan.target.branch) != plan.head) throw staleRemote()
+        plans.remove(preview) // A failed/ambiguous write must not be replayed with the old plan.
+        val paths = (plan.added + plan.changed).sorted()
+        if (paths.isEmpty()) {
+            return@guarded UploadResult(plan.head ?: throw CloudException("空仓库没有可上传文件"), plan.target.branch, 0)
+        }
+        privateRepository(plan.target.repository)
+        var baseHead = plan.head
+        var rootTree = plan.rootTree
+        if (baseHead == null) {
+            onProgress("初始化空仓库（只创建安全README，不上传半套方案）")
+            baseHead = initializeEmpty(plan.target, info)
+            rootTree = apiObject("GET", "/repos/${plan.target.repository}/git/commits/$baseHead")
+                .getJSONObject("tree").gitSha()
+        }
+        val treeEntries = JSONArray()
+        for ((index, path) in paths.withIndex()) {
+            checkCancelled()
+            onProgress("上传文件 ${index + 1}/${paths.size}")
+            val stamp = plan.local.getValue(path)
+            val sha = uploadBlob(plan.target.repository, stamp)
+            treeEntries.put(JSONObject().put("path", "${plan.target.directory}/$path")
+                .put("mode", "100644").put("type", "blob").put("sha", sha))
+        }
+        val newTree = apiObject("POST", "/repos/${plan.target.repository}/git/trees",
+            JSONObject().put("base_tree", rootTree ?: throw CloudException("缺少完整的基础树"))
+                .put("tree", treeEntries)).gitSha()
+        checkCancelled()
+        val commit = apiObject("POST", "/repos/${plan.target.repository}/git/commits",
+            JSONObject().put("message", "Sync scheme snapshot")
+                .put("tree", newTree).put("parents", JSONArray().put(baseHead))).gitSha()
+        // Check again immediately before publication. Blobs/trees/commits above are not visible snapshots yet.
+        verifyLocal(files, plan.local)
+        privateRepository(plan.target.repository)
+        if (currentHead(plan.target.repository, plan.target.branch) != baseHead) throw staleRemote()
+        checkCancelled()
+        onProgress("一次提交发布完整快照")
+        val updated = apiObject("PATCH", "/repos/${plan.target.repository}/git/refs/heads/${CloudChecks.segment(plan.target.branch)}",
+            JSONObject().put("sha", commit).put("force", false))
+        if (updated.getJSONObject("object").gitSha() != commit) throw CloudException("提交结果不明确，请刷新远端后再操作")
+        UploadResult(commit, plan.target.branch, paths.size)
+    }
+
+    fun download(asset: RemoteAsset, destination: File): File = guarded {
+        val url = CloudChecks.httpsUrl(asset.url)
+        downloadTo(url, destination, asset.size, asset.sha256?.let(::validSha256), CloudChecks.isApi(url))
+    }
+
+    /** Custom links are anonymous, HTTPS-only; they never receive the GitHub token, even on api.github.com. */
+    fun downloadUrl(url: String, destination: File): File = guarded {
+        onProgress("自定义链接仅支持HTTPS公开下载，不发送GitHub Token")
+        downloadTo(CloudChecks.httpsUrl(url), destination, 0, null, false)
+    }
+
+    private data class RepositoryInfo(val defaultBranch: String)
+    private data class Target(val repository: String, val branch: String, val directory: String)
+    private data class RemoteFile(val sha: String)
+    private data class RemoteSnapshot(
+        val rootTree: String?, val files: Map<String, RemoteFile>, val directories: Set<String>,
+    )
+    private data class UploadPlan(
+        val target: Target, val head: String?, val rootTree: String?, val local: Map<String, LocalFingerprint>,
+        val added: List<String>, val changed: List<String>, val unchanged: Int,
+        val remoteOnly: List<String>, val conflicts: List<String>,
+    )
+    private data class ApiResponse(val status: Int, val text: String)
+
+    private fun target(location: GitHubLocation, info: RepositoryInfo): Target {
+        val directory = SafePackage.safeRelativePath(location.directory)
+        if (!SnapshotRules.accepts("$directory/_snapshot")) throw CloudException("不能把快照放到运行数据或隐藏管理目录中")
+        val branch = CloudChecks.ref(if (location.branch.isEmpty()) info.defaultBranch else location.branch)
+        return Target(CloudChecks.repository(location.repository), branch, directory)
+    }
+
+    private fun privateRepository(repository: String): RepositoryInfo {
+        if (accessToken.isEmpty()) throw CloudException("上传私有仓库需要具有该仓库写权限的GitHub Token")
+        val json = apiObject("GET", "/repos/$repository")
+        if (json.opt("private") != true) throw CloudException("上传目标必须保持private=true，已停止发布快照")
+        return RepositoryInfo(CloudChecks.ref(json.optString("default_branch", "").ifEmpty { "main" }))
+    }
+
+    private fun currentHead(repository: String, branch: String): String? {
+        val response = request("GET", "/repos/$repository/git/ref/heads/${CloudChecks.segment(branch)}",
+            accepted = setOf(200, 404, 409))
+        if (response.status == 200) {
+            val obj = JSONObject(response.text).getJSONObject("object")
+            if (obj.optString("type") != "commit") throw CloudException("分支没有指向普通提交")
+            return obj.gitSha()
+        }
+        // A missing branch in a nonempty repository must NOT be mistaken for an empty repository.
+        val commits = request("GET", "/repos/$repository/commits?per_page=1", accepted = setOf(200, 409))
+        if (commits.status == 409 && commits.text.contains("empty", true)) return null
+        throw CloudException("分支不存在或仓库状态冲突，请核对分支并重新预览")
+    }
+
+    private fun checkedTree(repository: String, sha: String, recursive: Boolean = false): JSONArray {
+        val tree = apiObject("GET", "/repos/$repository/git/trees/$sha" + if (recursive) "?recursive=1" else "")
+        if (tree.opt("truncated") != false) throw CloudException("远端目录树不完整（truncated），已拒绝预览/上传")
+        return tree.getJSONArray("tree")
+    }
+
+    private fun remoteSnapshot(target: Target, head: String?): RemoteSnapshot {
+        if (head == null) return RemoteSnapshot(null, emptyMap(), emptySet())
+        val root = apiObject("GET", "/repos/${target.repository}/git/commits/$head").getJSONObject("tree").gitSha()
+        var subtree = root
+        for (part in target.directory.split('/')) {
+            val entries = checkedTree(target.repository, subtree)
+            var found: JSONObject? = null
+            for (index in 0 until entries.length()) {
+                val candidate = entries.getJSONObject(index)
+                if (candidate.getString("path") == part) {
+                    if (found != null) throw CloudException("远端目录树存在重复路径")
+                    found = candidate
+                }
+            }
+            val entry = found ?: return RemoteSnapshot(root, emptyMap(), emptySet())
+            if (entry.optString("type") != "tree") throw CloudException("目标目录与远端文件或子模块冲突")
+            subtree = entry.gitSha()
+        }
+        val entries = checkedTree(target.repository, subtree, true)
+        val files = linkedMapOf<String, RemoteFile>()
+        val directories = hashSetOf<String>()
+        val allPaths = hashSetOf<String>()
+        for (index in 0 until entries.length()) {
+            checkCancelled()
+            val entry = entries.getJSONObject(index)
+            val path = SafePackage.safeRelativePath(entry.getString("path"))
+            if (!allPaths.add(path)) throw CloudException("远端目录树存在重复路径")
+            when (entry.getString("type")) {
+                "tree" -> directories += path
+                "blob" -> {
+                    if (entry.getString("mode") !in listOf("100644", "100755")) throw CloudException("快照目录不能包含符号链接或特殊文件")
+                    files[path] = RemoteFile(entry.gitSha())
+                }
+                else -> throw CloudException("快照目录不能包含子模块或特殊文件")
+            }
+        }
+        return RemoteSnapshot(root, files, directories)
+    }
+
+    private fun localSnapshot(files: Map<String, File>): Map<String, LocalFingerprint> {
+        if (files.size > CloudChecks.MAX_FILES) throw CloudException("快照最多10000个文件")
+        val result = linkedMapOf<String, LocalFingerprint>()
+        val folded = hashSetOf<String>()
+        var total = 0L
+        for ((path, file) in files.toSortedMap()) {
+            checkCancelled()
+            SafePackage.safeRelativePath(path)
+            if (!SnapshotRules.accepts(path)) throw CloudException("快照含运行数据或不允许的路径")
+            if (!folded.add(path.lowercase(Locale.ROOT))) throw CloudException("快照含大小写冲突的路径")
+            val stamp = CloudChecks.fingerprint(file, checkCancelled)
+            total += stamp.size
+            if (total > CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("快照总大小超过512MiB")
+            result[path] = stamp
+        }
+        checkStructure(result.keys, RemoteSnapshot(null, emptyMap(), emptySet()))
+        return result
+    }
+
+    private fun checkStructure(local: Set<String>, remote: RemoteSnapshot) {
+        for (path in local) {
+            if (path in remote.directories) throw CloudException("本地文件与远端目录冲突，不能在不删除远端的情况下上传")
+            val parts = path.split('/')
+            for (depth in 1 until parts.size) {
+                val ancestor = parts.take(depth).joinToString("/")
+                if (ancestor in local || ancestor in remote.files) throw CloudException("快照存在文件/目录结构冲突，请先调整路径")
+            }
+        }
+    }
+
+    private fun verifyLocal(files: Map<String, File>, expected: Map<String, LocalFingerprint>) {
+        if (localSnapshot(files) != expected) throw CloudException("本地快照在预览后变化，请重新预览；未发布旧计划")
+    }
+
+    private fun initializeEmpty(target: Target, info: RepositoryInfo): String {
+        if (currentHead(target.repository, target.branch) != null) throw staleRemote()
+        privateRepository(target.repository)
+        val content = "# Private scheme snapshots\n\nInitialized safely before the first complete scheme snapshot.\n"
+        val created = apiObject("PUT", "/repos/${target.repository}/contents/README.md",
+            JSONObject().put("message", "Initialize private snapshot repository")
+                .put("content", Base64.getEncoder().encodeToString(content.toByteArray(Charsets.UTF_8))))
+        val commit = created.getJSONObject("commit")
+        val seed = commit.gitSha()
+        if (commit.optJSONArray("parents")?.length() != 0) {
+            throw CloudException("初始化时远端发生变化，安全README可能已保留；请重新预览")
+        }
+        if (target.branch != info.defaultBranch) {
+            if (currentHead(target.repository, info.defaultBranch) != seed) throw staleRemote()
+            apiObject("POST", "/repos/${target.repository}/git/refs",
+                JSONObject().put("ref", "refs/heads/${target.branch}").put("sha", seed))
+        }
+        if (currentHead(target.repository, target.branch) != seed) throw staleRemote()
+        return seed
+    }
+
+    private fun uploadBlob(repository: String, expected: LocalFingerprint): String {
+        val file = File(expected.canonicalPath)
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(file.toPath())) {
+            throw CloudException("本地文件已变化，请重新预览")
+        }
+        val prefix = "{\"encoding\":\"base64\",\"content\":\"".toByteArray(Charsets.UTF_8)
+        val suffix = "\"}".toByteArray(Charsets.UTF_8)
+        val length = prefix.size + ((expected.size + 2) / 3) * 4 + suffix.size
+        val response = exchange("POST", "/repos/$repository/git/blobs", setOf(201), length) { output ->
+            output.write(prefix)
+            val nonClosing = object : OutputStream() {
+                override fun write(value: Int) = output.write(value)
+                override fun write(bytes: ByteArray, offset: Int, count: Int) = output.write(bytes, offset, count)
+                override fun close() = output.flush()
+            }
+            val encoder = Base64.getEncoder().wrap(nonClosing)
+            val blob = CloudChecks.gitDigest(expected.size)
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            FileInputStream(file).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    checkCancelled()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    total += count
+                    if (total > expected.size) throw CloudException("本地文件在上传时变化，请重新预览")
+                    blob.update(buffer, 0, count)
+                    digest.update(buffer, 0, count)
+                    encoder.write(buffer, 0, count)
+                }
+            }
+            if (total != expected.size || CloudChecks.hex(blob.digest()) != expected.blob ||
+                CloudChecks.hex(digest.digest()) != expected.sha256) throw CloudException("本地文件在上传时变化，请重新预览")
+            encoder.close()
+            output.write(suffix)
+        }
+        val sha = JSONObject(response.text).gitSha()
+        if (sha != expected.blob) throw CloudException("GitHub blob SHA不一致，已停止发布")
+        return sha
+    }
+
+    private fun apiObject(method: String, path: String, body: JSONObject? = null): JSONObject =
+        JSONObject(request(method, path, body).text)
+
+    private fun request(
+        method: String, path: String, body: JSONObject? = null, accepted: Set<Int> = setOf(200, 201),
+    ): ApiResponse {
+        val bytes = body?.toString()?.toByteArray(Charsets.UTF_8)
+        return exchange(method, path, accepted, bytes?.size?.toLong()) { output -> bytes?.let { output.write(it) } }
+    }
+
+    private fun exchange(
+        method: String, path: String, accepted: Set<Int>, length: Long? = null,
+        write: (OutputStream) -> Unit = {},
+    ): ApiResponse {
+        checkCancelled()
+        val url = CloudChecks.httpsUrl(API + path)
+        if (!CloudChecks.isApi(url) || !path.startsWith("/repos/")) throw CloudException("无效的GitHub API目标")
+        val connection = connection(url, true, "application/vnd.github+json")
+        try {
+            connection.requestMethod = method
+            if (length != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.setFixedLengthStreamingMode(length)
+                val output = BufferedOutputStream(connection.outputStream)
+                try { write(output); output.flush() } finally { runCatching { output.close() } }
+            }
+            checkCancelled()
+            val status = connection.responseCode
+            val response = if (status in accepted) readBounded(connection.inputStream, MAX_JSON_BYTES)
+                else readBounded(connection.errorStream, MAX_ERROR_BYTES)
+            if (status !in accepted) throw httpFailure(connection, response, true)
+            return ApiResponse(status, response)
+        } catch (error: CloudException) {
+            throw error
+        } catch (_: IOException) {
+            throw CloudException(if (method == "GET") "GitHub网络请求失败或超时，请稍后重试" else
+                "GitHub写入请求中断，状态可能未知；请先刷新远端并重新预览，不要直接重试")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun connection(url: URL, authorize: Boolean, accept: String): HttpURLConnection {
+        checkCancelled()
+        return (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            instanceFollowRedirects = false
+            useCaches = false
+            setRequestProperty("User-Agent", "kirakira-scheme-sync")
+            setRequestProperty("Accept", accept)
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("Cache-Control", "no-cache")
+            if (CloudChecks.isApi(url)) {
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                if (authorize && accessToken.isNotEmpty()) setRequestProperty("Authorization", "Bearer $accessToken")
+            }
+        }
+    }
+
+    private fun readBounded(input: InputStream?, maximum: Int): String {
+        if (input == null) return ""
+        input.use {
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                checkCancelled()
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                if (output.size() > maximum - count) throw CloudException("GitHub响应过大，无法保证完整预览，已拒绝继续")
+                output.write(buffer, 0, count)
+            }
+            return output.toString("UTF-8")
+        }
+    }
+
+    private fun httpFailure(connection: HttpURLConnection, body: String, api: Boolean): CloudException {
+        val status = connection.responseCode
+        val rateLimited = status == 429 || (status == 403 &&
+            (connection.getHeaderField("X-RateLimit-Remaining") == "0" || body.contains("rate limit", true)))
+        return CloudException(when {
+            rateLimited -> "GitHub请求额度或频率受限（$status），请稍后重试或检查Token额度"
+            status == 401 -> if (api) "GitHub认证失败（401），请检查Token是否有效" else "下载资源要求授权（401），公开链接不可用"
+            status == 403 -> if (api) "GitHub拒绝访问（403），请检查仓库权限或分支保护" else "下载被拒绝（403），签名链接可能过期"
+            status == 404 -> "未找到仓库、分支或资源（404），也可能缺少私有仓库读取权限"
+            status == 409 || status == 422 -> "GitHub状态冲突或校验失败（$status），请重新预览并检查分支保护"
+            status in 300..399 -> "GitHub API发生重定向，请核对仓库名称；未转发凭据"
+            status in 500..599 -> "远端服务暂时不可用（$status），请稍后重试"
+            else -> "远端请求失败（HTTP $status）"
+        })
+    }
+
+    private fun downloadTo(
+        original: URL, destination: File, expectedSize: Long, expectedSha: String?, authorize: Boolean,
+    ): File {
+        if (expectedSize !in 0..CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("下载文件超过512MiB或大小无效")
+        val absolute = destination.toPath().toAbsolutePath().normalize()
+        val parent = absolute.parent?.toRealPath() ?: throw CloudException("下载父目录不存在")
+        val target = parent.resolve(absolute.fileName)
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw CloudException("下载目标已存在，请使用新的暂存文件")
+        val temporary = Files.createTempFile(parent, ".github-", ".part")
+        try {
+            var url = original
+            var sendAuthorization = authorize
+            val visited = hashSetOf<String>()
+            for (redirects in 0..MAX_REDIRECTS) {
+                checkCancelled()
+                if (!visited.add(url.toExternalForm())) throw CloudException("下载重定向循环")
+                val rawContents = CloudChecks.isApi(url) && url.path.startsWith("/repos/") && "/contents/" in url.path
+                val accept = if (rawContents) "application/vnd.github.raw+json" else "application/octet-stream"
+                val connection = connection(url, sendAuthorization, accept)
+                try {
+                    val status = connection.responseCode
+                    if (status in listOf(301, 302, 303, 307, 308)) {
+                        if (redirects == MAX_REDIRECTS) throw CloudException("下载重定向次数过多")
+                        val location = connection.getHeaderField("Location") ?: throw CloudException("下载重定向缺少目标")
+                        val next = CloudChecks.httpsUrl(URL(url, location).toExternalForm())
+                        sendAuthorization = sendAuthorization && CloudChecks.retainAuthorization(url, next)
+                        url = next
+                        continue
+                    }
+                    if (status != 200) throw httpFailure(connection, readBounded(connection.errorStream, MAX_ERROR_BYTES), CloudChecks.isApi(url))
+                    val length = connection.contentLengthLong
+                    if (length > CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("下载超过512MiB")
+                    val type = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
+                    if (type == "text/html" || type == "application/xhtml+xml") throw CloudException("下载返回HTML错误页，已拒绝保存")
+                    if (CloudChecks.isApi(url) && "/releases/assets/" in url.path && type.contains("json")) {
+                        throw CloudException("GitHub未返回资源文件，请刷新发行资源后重试")
+                    }
+                    val encoding = connection.contentEncoding
+                    if (!encoding.isNullOrBlank() && !encoding.equals("identity", true)) throw CloudException("下载返回不支持的内容编码")
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var total = 0L
+                    var nextProgress = 1024L * 1024
+                    BufferedInputStream(connection.inputStream).use { input ->
+                        input.mark(1024)
+                        val probe = ByteArray(512)
+                        val count = input.read(probe)
+                        input.reset()
+                        if (count > 0) {
+                            val start = String(probe, 0, count, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n').lowercase(Locale.ROOT)
+                            if (start.startsWith("<!doctype html") || start.startsWith("<html") || start.startsWith("<head") || start.startsWith("<body")) {
+                                throw CloudException("下载内容是HTML错误页，已拒绝保存")
+                            }
+                        }
+                        Files.newOutputStream(temporary).buffered().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                checkCancelled()
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                if (read == 0) continue
+                                if (read.toLong() > CloudChecks.MAX_DOWNLOAD_BYTES - total) throw CloudException("下载实际大小超过512MiB")
+                                total += read
+                                digest.update(buffer, 0, read)
+                                output.write(buffer, 0, read)
+                                if (total >= nextProgress) {
+                                    onProgress("已下载 ${total / (1024 * 1024)} MiB")
+                                    nextProgress = total + 1024 * 1024
+                                }
+                            }
+                        }
+                    }
+                    if ((length >= 0 && total != length) || (expectedSize > 0 && total != expectedSize)) throw CloudException("下载不完整或资源大小已变化")
+                    if (expectedSha != null && CloudChecks.hex(digest.digest()) != expectedSha) throw CloudException("SHA-256校验失败，已拒绝保存")
+                    checkCancelled()
+                    Files.move(temporary, target) // No REPLACE_EXISTING: never overwrite a user file.
+                    onProgress("下载完成")
+                    return target.toFile()
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            throw CloudException("下载重定向次数过多")
+        } finally {
+            runCatching { Files.deleteIfExists(temporary) }
+        }
+    }
+
+    private fun validSha256(value: String): String {
+        if (!Regex("[0-9a-fA-F]{64}").matches(value)) throw CloudException("资源SHA-256摘要格式无效")
+        return value.lowercase(Locale.ROOT)
+    }
+
+    private fun JSONObject.gitSha(): String = CloudChecks.commit(getString("sha"))
+    private fun staleRemote() = CloudException("远端HEAD在预览后变化，请重新预览；未强制覆盖远端")
+    private fun frozen(values: List<String>): List<String> = Collections.unmodifiableList(values.toList())
+
+    private inline fun <T> guarded(block: () -> T): T = try {
+        block()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: CloudException) {
+        // Do not retain suppressed socket exceptions that might contain a signed request URL.
+        throw CloudException(error.message ?: "云端操作失败")
+    } catch (_: JSONException) {
+        throw CloudException("GitHub返回无效或不完整的数据")
+    } catch (_: IllegalArgumentException) {
+        throw CloudException("参数无效，请核对仓库、分支、路径或HTTPS链接")
+    } catch (_: IOException) {
+        throw CloudException("网络或文件操作失败，临时下载已清理；上传请刷新远端并重新预览")
+    } catch (_: SecurityException) {
+        throw CloudException("没有访问网络或暂存文件的权限")
+    }
+
+    private companion object {
+        const val API = "https://api.github.com"
+        const val MAX_JSON_BYTES = 8 * 1024 * 1024
+        const val MAX_ERROR_BYTES = 64 * 1024
+        const val MAX_REDIRECTS = 5
+    }
+}
