@@ -1,0 +1,249 @@
+package kirakira.dokidoki.data.cloud
+
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.DocumentsContract
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.Locale
+import org.json.JSONObject
+
+/** Explicit SAF tree grants only. This layer never feeds files into the dictionary processor. */
+internal class CloudDirectoryStore(private val resolver: ContentResolver) {
+    private data class Document(val uri: Uri, val directory: Boolean)
+    data class Stamp(val bytes: Long, val sha256: String)
+    data class InstallPlan(
+        val tree: Uri,
+        val files: Map<String, File>,
+        val expected: Map<String, Stamp?>,
+        val added: List<String>,
+        val overwritten: List<String>,
+        val unchanged: Int,
+        val protected: List<String>,
+    )
+
+    private fun root(tree: Uri): Uri {
+        if (tree.scheme != "content" || !DocumentsContract.isTreeUri(tree)) throw CloudException("请选择系统授权的文件夹")
+        return DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    }
+
+    private fun children(tree: Uri, parent: Uri): Map<String, Document> {
+        val result = linkedMapOf<String, Document>()
+        val folded = hashSetOf<String>()
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        val cursor = resolver.query(uri, columns, null, null, null) ?: throw CloudException("目录无法完整读取，已停止；不会当作文件被删除")
+        cursor.use {
+            while (it.moveToNext()) {
+                if (result.size >= CloudChecks.MAX_FILES) throw CloudException("单个目录文件数超限")
+                val name = it.getString(1) ?: throw CloudException("目录返回空文件名")
+                SafePackage.safeRelativePath(name)
+                if ('/' in name || !folded.add(name.lowercase(Locale.ROOT))) throw CloudException("目录有重复或大小写冲突文件名")
+                result[name] = Document(DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0)),
+                    it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR)
+            }
+        }
+        return result
+    }
+
+    private fun inventory(tree: Uri, sourcesOnly: Boolean, check: () -> Unit): Map<String, Document> {
+        val result = linkedMapOf<String, Document>()
+        val visited = hashSetOf(DocumentsContract.getDocumentId(root(tree)))
+        fun walk(parent: Uri, prefix: String) {
+            check()
+            for ((name, doc) in children(tree, parent)) {
+                check()
+                val path = SafePackage.safeRelativePath(prefix + name)
+                if (sourcesOnly && !SnapshotRules.accepts(if (doc.directory) "$path/_" else path)) continue
+                if (result.size >= CloudChecks.MAX_FILES) throw CloudException("目录最多10000个条目，请缩小方案范围")
+                if (!visited.add(DocumentsContract.getDocumentId(doc.uri))) throw CloudException("目录包含重复引用或循环")
+                result[path] = doc
+                if (doc.directory) walk(doc.uri, "$path/")
+            }
+        }
+        walk(root(tree), "")
+        return result
+    }
+
+    private fun transfer(input: InputStream, output: OutputStream?, limit: Long, check: () -> Unit): Stamp {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var bytes = 0L
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            check()
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (count == 0) continue
+            bytes += count
+            if (bytes > limit) throw CloudException("文件或快照大小超过限制")
+            digest.update(buffer, 0, count)
+            output?.write(buffer, 0, count)
+        }
+        return Stamp(bytes, CloudChecks.hex(digest.digest()))
+    }
+
+    private fun stamp(uri: Uri, check: () -> Unit): Stamp =
+        (resolver.openInputStream(uri) ?: throw CloudException("文件读取失败")).use {
+            transfer(it, null, CloudChecks.MAX_DOWNLOAD_BYTES, check)
+        }
+
+    fun snapshot(tree: Uri, stage: File, check: () -> Unit): Map<String, File> {
+        val documents = inventory(tree, true, check).filterValues { !it.directory }
+        val files = linkedMapOf<String, File>()
+        var total = 0L
+        for ((path, doc) in documents) {
+            check()
+            val file = File(stage, path)
+            if (!file.parentFile!!.isDirectory && !file.parentFile!!.mkdirs()) throw CloudException("无法创建快照暂存目录")
+            if (!file.createNewFile()) throw CloudException("快照暂存文件已存在")
+            val copied = (resolver.openInputStream(doc.uri) ?: throw CloudException("方案文件读取失败")).use { input ->
+                file.outputStream().use { output -> transfer(input, output, CloudChecks.MAX_UPLOAD_FILE_BYTES, check) }
+            }
+            total += copied.bytes
+            if (total > CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("快照总大小超过512MiB")
+            files[path] = file
+        }
+        if (files.isEmpty()) throw CloudException("目录没有可同步的方案源文件；请核对授权和排除规则")
+        verifySnapshot(tree, files, check)
+        return files
+    }
+
+    fun verifySnapshot(tree: Uri, expected: Map<String, File>, check: () -> Unit) {
+        val now = inventory(tree, true, check).filterValues { !it.directory }
+        if (now.keys != expected.keys) throw CloudException("方案目录在扫描后变化，请重新预览")
+        for ((path, doc) in now) {
+            val original = stamp(doc.uri, check)
+            val file = expected.getValue(path)
+            if (original.bytes != file.length() || original.sha256 != SafePackage.sha256(file)) {
+                throw CloudException("方案文件在扫描后变化，请重新预览")
+            }
+        }
+    }
+
+    fun preview(tree: Uri, files: Map<String, File>, check: () -> Unit): InstallPlan {
+        if (files.isEmpty() || files.size > CloudChecks.MAX_FILES) throw CloudException("待写入文件为空或数量超限")
+        val existing = inventory(tree, false, check)
+        val caseNames = existing.keys.associateBy { it.lowercase(Locale.ROOT) }
+        val expected = linkedMapOf<String, Stamp?>()
+        val added = mutableListOf<String>()
+        val overwritten = mutableListOf<String>()
+        val protected = mutableListOf<String>()
+        val accepted = linkedMapOf<String, File>()
+        var unchanged = 0
+        var total = 0L
+        for ((path, file) in files.toSortedMap()) {
+            check()
+            SafePackage.safeRelativePath(path)
+            if (!SnapshotRules.accepts(path) || (existing.containsKey(path) && path.endsWith(".custom.yaml", true))) {
+                protected += path
+                continue
+            }
+            val parts = path.split('/')
+            for (depth in 1..parts.size) {
+                val part = parts.take(depth).joinToString("/")
+                val oldName = caseNames[part.lowercase(Locale.ROOT)]
+                if (oldName != null && oldName != part) throw CloudException("目标目录有大小写路径冲突")
+                val old = existing[part]
+                if (old != null && old.directory != (depth < parts.size)) throw CloudException("文件与目标目录结构冲突")
+            }
+            val sha = SafePackage.sha256(file)
+            total += file.length()
+            if (!file.isFile || total > CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("待安装文件不可读或总大小超过512MiB")
+            val old = existing[path]?.let { stamp(it.uri, check) }
+            if (old?.sha256 == sha && old.bytes == file.length()) { unchanged++; continue }
+            expected[path] = old
+            accepted[path] = file
+            if (old == null) added += path else overwritten += path
+        }
+        return InstallPlan(tree, accepted, expected, added, overwritten, unchanged, protected)
+    }
+
+    /** All overwrite backups finish and are verified BEFORE any target content is changed. */
+    fun install(plan: InstallPlan, backup: File, check: () -> Unit): Int {
+        val fresh = preview(plan.tree, plan.files, check)
+        if (fresh.expected != plan.expected || fresh.files.keys != plan.files.keys) throw CloudException("目标文件在预览后变化，请重新预览")
+        val before = inventory(plan.tree, false, check)
+        if (!backup.mkdir()) throw CloudException("无法创建恢复备份，未写入任何目标文件")
+        val backups = linkedMapOf<String, File>()
+        val manifest = JSONObject().put("targetTree", plan.tree.toString())
+        val originals = JSONObject()
+        for (path in plan.overwritten) {
+            check()
+            val file = File(backup, path)
+            if (!file.parentFile!!.isDirectory && !file.parentFile!!.mkdirs()) throw CloudException("备份目录创建失败，未写入目标")
+            val saved = (resolver.openInputStream(before.getValue(path).uri) ?: throw CloudException("备份读取失败，未写入目标")).use { input ->
+                file.outputStream().use { output -> transfer(input, output, CloudChecks.MAX_DOWNLOAD_BYTES, check) }
+            }
+            if (saved != plan.expected[path] || SafePackage.sha256(file) != saved.sha256) throw CloudException("备份校验失败，未写入目标")
+            backups[path] = file
+            originals.put(path, saved.sha256)
+        }
+        // A recovery record remains even when a provider cannot finish rollback.
+        File(backup, "restore.json").writeText(manifest.put("originalFiles", originals).toString(), Charsets.UTF_8)
+        val directories = before.filterValues { it.directory }.mapValues { it.value.uri }.toMutableMap()
+        directories[""] = root(plan.tree)
+        val created = mutableListOf<Uri>()
+        val touched = mutableListOf<Pair<String, Uri>>()
+        try {
+            for ((path, file) in plan.files) {
+                check()
+                var prefix = ""
+                val parts = path.split('/')
+                for (name in parts.dropLast(1)) {
+                    val next = if (prefix.isEmpty()) name else "$prefix/$name"
+                    if (next !in directories) {
+                        val parent = directories.getValue(prefix)
+                        if (children(plan.tree, parent).containsKey(name)) throw CloudException("写入时目录结构已变化")
+                        val made = DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name)
+                            ?: throw CloudException("目标目录创建失败")
+                        created += made
+                        val actual = children(plan.tree, parent)[name]
+                        if (actual?.uri != made || !actual.directory) throw CloudException("目录提供方更改了目录名")
+                        directories[next] = made
+                    }
+                    prefix = next
+                }
+                val parent = directories.getValue(prefix)
+                val name = parts.last()
+                val current = children(plan.tree, parent)[name]
+                if (current?.directory == true || current?.let { stamp(it.uri, check) } != plan.expected[path]) {
+                    throw CloudException("目标文件在写入前变化，已停止并尝试恢复")
+                }
+                val target = current?.uri ?: DocumentsContract.createDocument(resolver, parent, "application/octet-stream", name)
+                    ?.also { made ->
+                        created += made
+                        if (children(plan.tree, parent)[name]?.uri != made) throw CloudException("目录提供方更改了文件名")
+                    } ?: throw CloudException("目标文件创建失败")
+                touched += path to target // Record BEFORE opening a stream that may truncate the file.
+                (resolver.openOutputStream(target, "wt") ?: throw CloudException("目标文件不可写")).use { output ->
+                    file.inputStream().use { input -> transfer(input, output, CloudChecks.MAX_DOWNLOAD_BYTES, check) }
+                }
+                if (stamp(target, check) != Stamp(file.length(), SafePackage.sha256(file))) throw CloudException("写入校验失败")
+            }
+            check()
+            return touched.size
+        } catch (error: Exception) {
+            val failed = mutableListOf<String>()
+            // Deliberately non-cancellable rollback: cancelling a job cannot interrupt restoration.
+            for ((path, uri) in touched.asReversed()) {
+                val saved = backups[path] ?: continue
+                try {
+                    (resolver.openOutputStream(uri, "wt") ?: throw CloudException("恢复不可写")).use { output -> saved.inputStream().use { it.copyTo(output) } }
+                    if (stamp(uri) {} != plan.expected[path]) failed += path
+                } catch (_: Exception) { failed += path }
+            }
+            for (uri in created.asReversed()) {
+                try {
+                    // Never recursively remove a created directory that acquired someone else's files.
+                    val emptyDirectory = directories.values.contains(uri) && children(plan.tree, uri).isNotEmpty()
+                    if (emptyDirectory || !DocumentsContract.deleteDocument(resolver, uri)) failed += "新增项"
+                } catch (_: Exception) { failed += "新增项" }
+            }
+            throw CloudException(if (failed.isEmpty()) "写入未完成，已恢复原文件并撤销新增项；恢复备份仍保留" else
+                "写入部分失败，仍有${failed.size}项未恢复；请导出恢复备份并人工处理，不要直接重试")
+        }
+    }
+}
