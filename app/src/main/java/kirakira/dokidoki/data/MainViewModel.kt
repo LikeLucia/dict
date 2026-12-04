@@ -248,7 +248,7 @@ class MainViewModel(
                 modifiedAt = item.optLong("modifiedAt"),
                 importedAt = item.optLong("importedAt", 0L),
                 sourceDirectory = item.optJSONObject("sourceDirectory")?.let { source ->
-                    val localDirectoryPath = source.optString("localDirectoryPath").takeIf { it.isNotBlank() }
+                    val localDirectoryPath = source.optNullableString("localDirectoryPath")?.takeIf { it.isNotBlank() }
                     val treeUri = source.optString("treeUri").takeIf { it.startsWith("content://") }
                     val parentDocumentId = source.optString("parentDocumentId").takeIf { it.isNotBlank() }
                     when {
