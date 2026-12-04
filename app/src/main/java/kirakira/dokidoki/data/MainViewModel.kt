@@ -1718,23 +1718,23 @@ class MainViewModel(
                 }
             }
             fun publishReplacement() {
-            outputsByFile[ownerFileId] = outputs.mapIndexed { index, item ->
-                if (index == 0) item.copy(sizeBytes = item.file.length()) else item
-            }
-            synchronized(ambiguousReadingOverrides) {
-                ambiguousReadingOverrides.getOrPut(fileId) { linkedMapOf() }["$line:$syllableIndex"] = reading
-            }
-            _state.update { state ->
-                state.copy(
-                    files = state.files.map {
-                        if (it.id == ownerFileId) {
-                            it.copy(polyphonicHandled = true, hasOutput = true,
-                                processedAt = if (it.processedAt > 0L) it.processedAt else System.currentTimeMillis(),
-                                meta = formatSize(it.sizeBytes) + " · 已处理")
-                        } else it
-                    },
-                )
-            }
+                outputsByFile[ownerFileId] = outputs.mapIndexed { index, item ->
+                    if (index == 0) item.copy(sizeBytes = item.file.length()) else item
+                }
+                synchronized(ambiguousReadingOverrides) {
+                    ambiguousReadingOverrides.getOrPut(fileId) { linkedMapOf() }["$line:$syllableIndex"] = reading
+                }
+                _state.update { state ->
+                    state.copy(
+                        files = state.files.map {
+                            if (it.id == ownerFileId) {
+                                it.copy(polyphonicHandled = true, hasOutput = true,
+                                    processedAt = if (it.processedAt > 0L) it.processedAt else System.currentTimeMillis(),
+                                    meta = formatSize(it.sizeBytes) + " · 已处理")
+                            } else it
+                        },
+                    )
+                }
             }
             val patched = if (zipDetail != null) {
                 val word = expectedWord?.takeIf { it.isNotBlank() } ?: return@withLock false
@@ -1760,6 +1760,7 @@ class MainViewModel(
                     expectedWord = word, checkActive = checkPatchActive,
                     commitIfCurrent = { finishWrite ->
                         withContext(NonCancellable + Dispatchers.Main.immediate) {
+                            activeContext.ensureActive()
                             if (_state.value.processing || !outputStillCurrent()) false else {
                                 finishWrite()
                                 publishReplacement()
