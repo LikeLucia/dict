@@ -20,6 +20,7 @@ data class ExportWriteResult(
     val fileName: String,
     val locationLabel: String,
     val cleanupWarning: String? = null,
+    val failedFiles: List<String> = emptyList(),
 )
 
 class ExportStore(private val context: Context) {
@@ -53,13 +54,14 @@ class ExportStore(private val context: Context) {
         directoryUri: String?,
         directoryName: String,
         conflictMode: ExportConflictMode,
+        destinationDocumentId: String? = null,
     ): ExportWriteResult {
         val name = ExportNaming.safeName(payload.name)
         val safePayload = if (name == payload.name) payload else payload.copy(name = name)
         return if (!safePayload.asZip) {
-            saveAsFiles(safePayload, directoryUri, directoryName, conflictMode)
+            saveAsFiles(safePayload, directoryUri, directoryName, conflictMode, destinationDocumentId)
         } else if (directoryUri != null) {
-            saveToTree(Uri.parse(directoryUri), safePayload, directoryName, conflictMode)
+            saveToTree(Uri.parse(directoryUri), safePayload, directoryName, conflictMode, destinationDocumentId)
         } else {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 error("当前系统需要选择保存位置")
@@ -112,6 +114,7 @@ class ExportStore(private val context: Context) {
         directoryUri: String?,
         directoryName: String,
         conflictMode: ExportConflictMode,
+        destinationDocumentId: String?,
     ): ExportWriteResult {
         val results = payload.entries.map { entry ->
             save(
@@ -124,6 +127,7 @@ class ExportStore(private val context: Context) {
                 directoryUri,
                 directoryName,
                 conflictMode,
+                destinationDocumentId,
             )
         }
         if (results.size == 1) return results.first()
@@ -140,10 +144,12 @@ class ExportStore(private val context: Context) {
         payload: ExportPayload,
         directoryName: String,
         conflictMode: ExportConflictMode,
+        destinationDocumentId: String?,
     ): ExportWriteResult {
         val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
-        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocumentId)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocumentId)
+        val parentDocumentId = destinationDocumentId ?: treeDocumentId
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocumentId)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
         val existing = linkedMapOf<String, String>()
         val directories = linkedSetOf<String>()
         resolver.query(

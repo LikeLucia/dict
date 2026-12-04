@@ -96,6 +96,8 @@ fun SettingsScreen(
     onSetColumns: (Int, Int) -> Unit,
     onSetWeight: (Int) -> Unit,
     onPickExportDirectory: () -> Unit,
+    onPickSourceDirectory: () -> Unit,
+    onSetExportToSourceDirectory: (Boolean) -> Unit,
     onAbout: () -> Unit,
     onOpenThemeSettings: () -> Unit,
     onOpenSpecialFormats: () -> Unit,
@@ -250,6 +252,18 @@ fun SettingsScreen(
             colors = CardDefaults.defaultColors(color = p.card),
         ) {
             Column(Modifier.fillMaxWidth()) {
+                SettingsRow(
+                    title = "导出到导入文件夹",
+                    switchOn = state.exportToSourceDirectory,
+                    onSwitch = onSetExportToSourceDirectory,
+                )
+                SettingsRow(
+                    title = "导入文件夹",
+                    value = state.sourceDirectoryName,
+                    valueColor = p.accent,
+                    upDownArrow = false,
+                    onClick = onPickSourceDirectory,
+                )
                 SettingsRow(
                     title = "导出路径",
                     value = state.exportDirectoryName,
