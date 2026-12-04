@@ -3,7 +3,9 @@ package kirakira.dokidoki
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.Settings
 import android.view.RoundedCorner
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -63,6 +65,7 @@ import kirakira.dokidoki.data.ambiguityGroups
 import kirakira.dokidoki.data.DictUiState
 import kirakira.dokidoki.data.ExportConflictMode
 import kirakira.dokidoki.data.ExportPayload
+import kirakira.dokidoki.data.ExportPathMode
 import kirakira.dokidoki.data.InputEncoding
 import kirakira.dokidoki.data.ToneMode
 import kirakira.dokidoki.data.MainViewModel
@@ -159,7 +162,7 @@ fun DictApp(viewModel: MainViewModel) {
         }
         var showDeleteConfirm by remember { mutableStateOf(false) }
         var showExportZipDialog by remember { mutableStateOf(false) }
-        var enableSourceWritebackAfterFolderPick by remember { mutableStateOf(false) }
+        var pendingExportPathMode by remember { mutableStateOf<ExportPathMode?>(null) }
         var pendingBatchExport by remember { mutableStateOf<ExportPayload?>(null) }
         var detailFileId by remember { mutableStateOf<String?>(null) }
         var aboutOpen by remember { mutableStateOf(false) }
@@ -173,61 +176,16 @@ fun DictApp(viewModel: MainViewModel) {
         val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
             if (uri != null) viewModel.exportTo(context.contentResolver, uri)
         }
+        val allFilesAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val requestedMode = pendingExportPathMode
+            pendingExportPathMode = null
+            if (requestedMode != null) {
+                if (Environment.isExternalStorageManager()) viewModel.setExportPathMode(requestedMode)
+                else Toast.makeText(context, "未开启所有文件访问权限，导出方式未更改", Toast.LENGTH_SHORT).show()
+            }
+        }
         val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) viewModel.setExportDirectory(uri)
-        }
-        val sourceFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) viewModel.setSourceDirectory(uri, enableSourceWritebackAfterFolderPick)
-            enableSourceWritebackAfterFolderPick = false
-        }
-        val sourceFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == android.app.Activity.RESULT_OK) {
-                val data = result.data
-                val uris = buildList<Uri> {
-                    data?.data?.let { add(it) }
-                    data?.clipData?.let { clip ->
-                        for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let { add(it) }
-                    }
-                }.distinct()
-                val sourceTreeUri = state.sourceDirectoryUri
-                if (uris.isNotEmpty() && !sourceTreeUri.isNullOrBlank()) {
-                    runCatching {
-                        val treeUri = Uri.parse(sourceTreeUri)
-                        uris.map { uri ->
-                            DocumentsContract.buildDocumentUriUsingTree(
-                                treeUri,
-                                DocumentsContract.getDocumentId(uri),
-                            )
-                        }
-                    }.onSuccess { treeScopedUris ->
-                        viewModel.importFiles(context.contentResolver, treeScopedUris, sourceTreeUri)
-                    }.onFailure {
-                        Toast.makeText(context, "无法读取所选文件的原目录路径", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        }
-        val launchSourceFilePicker = {
-            val treeUriText = state.sourceDirectoryUri
-            if (treeUriText.isNullOrBlank()) {
-                Toast.makeText(context, "请先设置原文件夹范围", Toast.LENGTH_SHORT).show()
-            } else {
-                val treeUri = Uri.parse(treeUriText)
-                val rootUri = DocumentsContract.buildDocumentUriUsingTree(
-                    treeUri,
-                    DocumentsContract.getTreeDocumentId(treeUri),
-                )
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        putExtra(DocumentsContract.EXTRA_INITIAL_URI, rootUri)
-                    }
-                }
-                sourceFilesLauncher.launch(intent)
-            }
         }
         val startExport: (ExportPayload, Boolean) -> Unit = { payload, asZip ->
             val target = payload.copy(asZip = asZip)
@@ -411,10 +369,7 @@ fun DictApp(viewModel: MainViewModel) {
                                                         state = state,
                                                         onSelectMode = viewModel::setProcessMode,
                                                         onStart = { viewModel.startProcessing() },
-                                                        onImport = {
-                                                            if (state.exportToSourceDirectory) launchSourceFilePicker()
-                                                            else openLauncher.launch(arrayOf("*/*"))
-                                                        },
+                                                        onImport = { openLauncher.launch(arrayOf("*/*")) },
                                                         onOpenFile = viewModel::openLibraryFile,
                                                         bottomPadding = bottomPadding,
                                                     )
@@ -461,18 +416,21 @@ fun DictApp(viewModel: MainViewModel) {
                                                             runCatching { folderLauncher.launch(initial) }
                                                                 .onFailure { folderLauncher.launch(null) }
                                                         },
-                                                        onPickSourceDirectory = {
-                                                            val initial = state.sourceDirectoryUri?.let(Uri::parse)
-                                                            runCatching { sourceFolderLauncher.launch(initial) }
-                                                                .onFailure { sourceFolderLauncher.launch(null) }
-                                                        },
-                                                        onSetExportToSourceDirectory = { enabled ->
-                                                            if (enabled && state.sourceDirectoryUri.isNullOrBlank()) {
-                                                                enableSourceWritebackAfterFolderPick = true
-                                                                runCatching { sourceFolderLauncher.launch(null) }
-                                                                    .onFailure { sourceFolderLauncher.launch(null) }
+                                                        onSetExportPathMode = { mode ->
+                                                            if (mode != ExportPathMode.SOURCE || Environment.isExternalStorageManager()) {
+                                                                viewModel.setExportPathMode(mode)
                                                             } else {
-                                                                viewModel.setExportToSourceDirectory(enabled)
+                                                                pendingExportPathMode = mode
+                                                                Toast.makeText(context, "请在系统页面开启 kirakira 的所有文件访问权限后返回", Toast.LENGTH_LONG).show()
+                                                                val appSettings = Intent(
+                                                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                                    Uri.parse("package:" + context.packageName),
+                                                                )
+                                                                runCatching { allFilesAccessLauncher.launch(appSettings) }
+                                                                    .onFailure {
+                                                                        pendingExportPathMode = null
+                                                                        Toast.makeText(context, "无法打开系统权限页面", Toast.LENGTH_SHORT).show()
+                                                                    }
                                                             }
                                                         },
                                                         onAbout = { aboutOpen = true },
