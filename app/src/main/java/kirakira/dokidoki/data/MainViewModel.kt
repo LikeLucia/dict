@@ -660,12 +660,13 @@ class MainViewModel(
                 it.copy(
                     sourceDirectoryUri = uri.toString(),
                     sourceDirectoryName = name,
+                    exportPathMode = if (enableWriteback) ExportPathMode.SOURCE else it.exportPathMode,
                     exportToSourceDirectory = it.exportToSourceDirectory || enableWriteback,
                     message = "导入文件夹已设为：" + name,
                 )
             }
             themeStore.setSourceDirectory(uri.toString(), name)
-            if (enableWriteback) themeStore.setExportToSourceDirectory(true)
+            if (enableWriteback) themeStore.setExportPathMode(ExportPathMode.SOURCE)
         }
     }
 
