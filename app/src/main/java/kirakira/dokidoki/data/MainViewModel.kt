@@ -1717,6 +1717,25 @@ class MainViewModel(
                     throw CancellationException("ZIP 输出已移除或发生变化")
                 }
             }
+            fun publishReplacement() {
+            outputsByFile[ownerFileId] = outputs.mapIndexed { index, item ->
+                if (index == 0) item.copy(sizeBytes = item.file.length()) else item
+            }
+            synchronized(ambiguousReadingOverrides) {
+                ambiguousReadingOverrides.getOrPut(fileId) { linkedMapOf() }["$line:$syllableIndex"] = reading
+            }
+            _state.update { state ->
+                state.copy(
+                    files = state.files.map {
+                        if (it.id == ownerFileId) {
+                            it.copy(polyphonicHandled = true, hasOutput = true,
+                                processedAt = if (it.processedAt > 0L) it.processedAt else System.currentTimeMillis(),
+                                meta = formatSize(it.sizeBytes) + " · 已处理")
+                        } else it
+                    },
+                )
+            }
+            }
             val patched = if (zipDetail != null) {
                 val word = expectedWord?.takeIf { it.isNotBlank() } ?: return@withLock false
                 val entry = AmbiguousDetailReader.findEntry(requireNotNull(zipSummary), line, word, checkPatchActive) ?: return@withLock false
@@ -1739,6 +1758,15 @@ class MainViewModel(
                     syllableIndex = syllableIndex, reading = reading,
                     replacementValue = replacement, expectedValue = expected,
                     expectedWord = word, checkActive = checkPatchActive,
+                    commitIfCurrent = { finishWrite ->
+                        withContext(NonCancellable + Dispatchers.Main.immediate) {
+                            if (_state.value.processing || !outputStillCurrent()) false else {
+                                finishWrite()
+                                publishReplacement()
+                                true
+                            }
+                        }
+                    },
                 )
             } else OutputLinePatcher.replaceReading(
                 output = output.file,
@@ -1756,33 +1784,11 @@ class MainViewModel(
                 checkActive = { activeContext.ensureActive() },
             )
             if (!patched) return@withLock false
-            var published = false
             withContext(NonCancellable + Dispatchers.Main.immediate) {
-                if (zipDetail != null && !outputStillCurrent()) {
-                    if (!isTrackedFile(ownerFileId)) withContext(Dispatchers.IO) { output.file.delete() }
-                    return@withContext
-                }
-                outputsByFile[ownerFileId] = outputs.mapIndexed { index, item ->
-                    if (index == 0) item.copy(sizeBytes = item.file.length()) else item
-                }
-                synchronized(ambiguousReadingOverrides) {
-                    ambiguousReadingOverrides.getOrPut(fileId) { linkedMapOf() }["$line:$syllableIndex"] = reading
-                }
-                _state.update { state ->
-                    state.copy(
-                        files = state.files.map {
-                            if (it.id == ownerFileId) {
-                                it.copy(polyphonicHandled = true, hasOutput = true,
-                                    processedAt = if (it.processedAt > 0L) it.processedAt else System.currentTimeMillis(),
-                                    meta = formatSize(it.sizeBytes) + " · 已处理")
-                            } else it
-                        },
-                    )
-                }
+                if (zipDetail == null) publishReplacement()
                 persistSession()
-                published = true
             }
-            published
+            true
         }
     }
 

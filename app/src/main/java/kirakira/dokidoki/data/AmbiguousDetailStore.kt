@@ -250,7 +250,7 @@ internal object OutputLinePatcher {
         }
     }
 
-    fun replaceZipReading(
+    suspend fun replaceZipReading(
         output: File,
         entryNumber: Int,
         target: ZipEntryPatchTarget,
@@ -259,6 +259,7 @@ internal object OutputLinePatcher {
         replacementValue: String,
         expectedValue: String,
         expectedWord: String,
+        commitIfCurrent: suspend (() -> Unit) -> Boolean,
         checkActive: () -> Unit = {},
     ): Boolean {
         if (!output.isFile || entryNumber !in 1..10_000 || expectedValue.isBlank() || expectedWord.isBlank()) return false
@@ -327,11 +328,50 @@ internal object OutputLinePatcher {
                 }
             }
             checkActive()
-            commitAtomically(output, requireNotNull(rebuilt), parent, checkActive)
-            return true
+            return commitZipAtomically(output, requireNotNull(rebuilt), parent, checkActive, commitIfCurrent)
         } finally {
             extracted.delete()
             rebuilt?.delete()
+        }
+    }
+
+    private suspend fun commitZipAtomically(
+        output: File,
+        temp: File,
+        parent: File,
+        checkActive: () -> Unit,
+        commitIfCurrent: suspend (() -> Unit) -> Boolean,
+    ): Boolean {
+        val atomic = AtomicFile(output)
+        var stream: FileOutputStream? = null
+        try {
+            val writeStream = atomic.startWrite()
+            stream = writeStream
+            val guarded = SpaceCheckingOutputStream(writeStream, parent)
+            FileInputStream(temp).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    checkActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    guarded.write(buffer, 0, count)
+                }
+                guarded.flush()
+            }
+            writeStream.fd.sync()
+            checkActive()
+            val committed = commitIfCurrent {
+                atomic.finishWrite(writeStream)
+                stream = null
+            }
+            if (!committed) {
+                atomic.failWrite(writeStream)
+                stream = null
+            }
+            return committed
+        } catch (error: Throwable) {
+            stream?.let { failed -> runCatching { atomic.failWrite(failed) } }
+            throw error
         }
     }
 
