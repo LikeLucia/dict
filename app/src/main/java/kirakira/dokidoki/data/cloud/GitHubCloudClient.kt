@@ -28,6 +28,7 @@ class GitHubCloudClient(
     private val onProgress: (String) -> Unit = {},
     private val checkCancelled: () -> Unit = {},
 ) {
+    internal var connectionFactory: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
     private val accessToken = token.trim()
     private val plans = IdentityHashMap<UploadPreview, UploadPlan>()
 
@@ -427,7 +428,7 @@ class GitHubCloudClient(
 
     private fun connection(url: URL, authorize: Boolean, accept: String): HttpURLConnection {
         checkCancelled()
-        return (url.openConnection() as HttpURLConnection).apply {
+        return connectionFactory(url).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = false

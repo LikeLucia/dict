@@ -107,5 +107,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")
+    // Real JSON for JVM protocol simulations; Android uses its platform org.json implementation.
+    testImplementation("org.json:json:20240303")
     testImplementation("androidx.navigationevent:navigationevent-compose:1.2.0")
 }
