@@ -32,6 +32,7 @@ data class SavedSettings(
     val reportSortDescending: Boolean = false,
     val sourceDirectoryUri: String? = null,
     val sourceDirectoryName: String = "未选择",
+    val exportPathMode: ExportPathMode = ExportPathMode.CUSTOM,
     val exportToSourceDirectory: Boolean = false,
     val exportDirectoryUri: String? = null,
     val exportDirectoryName: String = "Download",
@@ -78,6 +79,7 @@ class ThemeStore(private val context: Context) {
     private val reportSortDescendingKey = booleanPreferencesKey("report_sort_descending")
     private val sourceDirectoryUriKey = stringPreferencesKey("source_directory_uri")
     private val sourceDirectoryNameKey = stringPreferencesKey("source_directory_name")
+    private val exportPathModeKey = stringPreferencesKey("export_path_mode")
     private val exportToSourceDirectoryKey = booleanPreferencesKey("export_to_source_directory")
     private val exportDirectoryUriKey = stringPreferencesKey("export_directory_uri")
     private val exportDirectoryNameKey = stringPreferencesKey("export_directory_name")
@@ -121,7 +123,10 @@ class ThemeStore(private val context: Context) {
         reportSortDescending = this[reportSortDescendingKey] ?: false,
         sourceDirectoryUri = this[sourceDirectoryUriKey],
         sourceDirectoryName = this[sourceDirectoryNameKey]?.takeIf { it.isNotBlank() } ?: "未选择",
-        exportToSourceDirectory = this[exportToSourceDirectoryKey] ?: false,
+        exportPathMode = ExportPathMode.entries.firstOrNull { it.name == this[exportPathModeKey] }
+            ?: if (this[exportToSourceDirectoryKey] == true) ExportPathMode.SOURCE else ExportPathMode.CUSTOM,
+        exportToSourceDirectory = ExportPathMode.entries.firstOrNull { it.name == this[exportPathModeKey] }
+            ?.let { it == ExportPathMode.SOURCE } ?: (this[exportToSourceDirectoryKey] ?: false),
         exportDirectoryUri = this[exportDirectoryUriKey],
         exportDirectoryName = this[exportDirectoryNameKey]?.takeIf { it.isNotBlank() } ?: "Download",
         exportConflictMode = ExportConflictMode.entries.firstOrNull { it.name == this[exportConflictModeKey] }
@@ -203,8 +208,11 @@ class ThemeStore(private val context: Context) {
         }
     }
 
-    suspend fun setExportToSourceDirectory(enabled: Boolean) {
-        context.settingsDataStore.edit { it[exportToSourceDirectoryKey] = enabled }
+    suspend fun setExportPathMode(mode: ExportPathMode) {
+        context.settingsDataStore.edit {
+            it[exportPathModeKey] = mode.name
+            it[exportToSourceDirectoryKey] = mode == ExportPathMode.SOURCE
+        }
     }
 
     suspend fun setExportDirectory(uri: String?, name: String) {
