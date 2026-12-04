@@ -35,6 +35,7 @@ data class UploadPreview(
     val unchanged: Int,
     val remoteOnly: List<String>,
     val conflicts: List<String>,
+    val remoteAhead: List<String> = emptyList(),
 ) {
     val hasChanges: Boolean get() = added.isNotEmpty() || changed.isNotEmpty()
 }
@@ -114,13 +115,13 @@ internal object CloudChecks {
         update("blob $size\u0000".toByteArray(Charsets.UTF_8))
     }
 
-    fun fingerprint(file: File, checkCancelled: () -> Unit = {}): LocalFingerprint {
+    fun fingerprint(file: File, checkCancelled: () -> Unit = {}, maximum: Long = MAX_UPLOAD_FILE_BYTES): LocalFingerprint {
         checkCancelled()
         val requested = file.toPath().toAbsolutePath().normalize()
         if (Files.isSymbolicLink(requested)) throw CloudException("不能上传符号链接")
         val real = requested.toRealPath()
         val before = Files.readAttributes(real, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        if (!before.isRegularFile || before.size() !in 0..MAX_UPLOAD_FILE_BYTES) {
+        if (!before.isRegularFile || before.size() !in 0..maximum) {
             throw CloudException("上传只接受普通文件，单文件上限96MiB")
         }
         val blob = gitDigest(before.size())
@@ -147,5 +148,5 @@ internal object CloudChecks {
         return LocalFingerprint(real.toString(), size, hex(blob.digest()), hex(digest.digest()))
     }
 
-    fun gitBlobSha(file: File): String = fingerprint(file).blob
+    fun gitBlobSha(file: File): String = fingerprint(file, maximum = MAX_DOWNLOAD_BYTES).blob
 }

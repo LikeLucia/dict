@@ -134,6 +134,10 @@ fun CloudScreen(
                 state.upload?.let { preview ->
                     CloudPanel("上传预览 · ${preview.branch}") {
                         CloudHint("新增 ${preview.added.size} · 修改 ${preview.changed.size} · 相同 ${preview.unchanged} · 远端独有保留 ${preview.remoteOnly.size} · 待确认差异 ${preview.conflicts.size}")
+                        if (preview.remoteAhead.isNotEmpty()) {
+                            CloudHint("以下文件只有远端变化，请先拉取到本地；为防止旧本地内容回推，当前禁止上传。远端删除的文件需在本地明确对齐，不会自动删除。")
+                            CloudPaths(preview.remoteAhead)
+                        }
                         CloudPaths(preview.added.map { "新增 $it" } + preview.changed.map { "修改 $it" } + preview.remoteOnly.map { "远端保留 $it" })
                         if (preview.head == null) CloudHint("空仓首次同步会先创建安全README，再一次提交整套方案；初始化中断可能只留下README。")
                         if (preview.conflicts.isNotEmpty()) {
@@ -141,7 +145,7 @@ fun CloudScreen(
                             CloudPaths(preview.conflicts)
                             CloudAction(if (conflictConfirmed) "已确认以本地覆盖所列差异（点此撤销）" else "我已核对，使用本地版本覆盖所列差异", enabled) { conflictConfirmed = !conflictConfirmed }
                         }
-                        CloudAction("确认上传到私有仓库", enabled && !dirty && preview.hasChanges && (preview.conflicts.isEmpty() || conflictConfirmed)) { dialog = 1 }
+                        CloudAction("确认上传到私有仓库", enabled && !dirty && preview.hasChanges && preview.remoteAhead.isEmpty() && (preview.conflicts.isEmpty() || conflictConfirmed)) { dialog = 1 }
                     }
                 }
                 CloudPanel("Actions与Release") {

@@ -115,19 +115,16 @@ class GitHubCloudClient(
         val remote = remoteSnapshot(target, head)
         val local = localSnapshot(files)
         checkStructure(local.keys, remote)
-        val added = local.keys.filter { it !in remote.files }.sorted()
-        val changed = local.keys.filter { remote.files[it]?.sha?.let { sha -> sha != local.getValue(it).blob } == true }.sorted()
-        val unchanged = local.size - added.size - changed.size
+        val baseline = previous?.let { remoteSnapshot(target, it).files.mapValues { entry -> entry.value.sha } }
+        val difference = SyncDecisions.compare(local.mapValues { it.value.blob }, remote.files.mapValues { it.value.sha }, baseline)
+        val added = difference.added
+        val changed = difference.changed
+        val unchanged = difference.unchanged
         val remoteOnly = (remote.files.keys - local.keys).sorted()
-        // Deliberately conservative: changed remote history needs explicit UI confirmation, not a guessed merge.
-        val conflicts = when {
-            head == null || head == previous -> emptyList()
-            previous == null -> changed
-            else -> (added + changed).sorted()
-        }
+        val conflicts = difference.conflicts
         if (currentHead(target.repository, target.branch) != head) throw staleRemote()
         val preview = UploadPreview(
-            target.branch, head, frozen(added), frozen(changed), unchanged, frozen(remoteOnly), frozen(conflicts),
+            target.branch, head, frozen(added), frozen(changed), unchanged, frozen(remoteOnly), frozen(conflicts), frozen(difference.remoteAhead),
         )
         if (plans.size >= 8) plans.clear()
         plans[preview] = UploadPlan(target, head, remote.rootTree, local, added, changed, unchanged, remoteOnly, conflicts)
@@ -140,7 +137,7 @@ class GitHubCloudClient(
         val plan = plans[preview] ?: throw CloudException("预览已失效，请使用同一客户端重新预览")
         if (preview.branch != plan.target.branch || preview.head != plan.head || preview.added != plan.added ||
             preview.changed != plan.changed || preview.unchanged != plan.unchanged ||
-            preview.remoteOnly != plan.remoteOnly || preview.conflicts != plan.conflicts) throw CloudException("预览已变化，请重新预览")
+            preview.remoteOnly != plan.remoteOnly || preview.conflicts != plan.conflicts || preview.remoteAhead.isNotEmpty()) throw CloudException("预览已变化，请重新预览")
         val info = privateRepository(CloudChecks.repository(location.repository))
         if (target(location, info) != plan.target) throw CloudException("上传目标已变化，请重新预览")
         verifyLocal(files, plan.local)
@@ -309,14 +306,7 @@ class GitHubCloudClient(
     }
 
     private fun checkStructure(local: Set<String>, remote: RemoteSnapshot) {
-        for (path in local) {
-            if (path in remote.directories) throw CloudException("本地文件与远端目录冲突，不能在不删除远端的情况下上传")
-            val parts = path.split('/')
-            for (depth in 1 until parts.size) {
-                val ancestor = parts.take(depth).joinToString("/")
-                if (ancestor in local || ancestor in remote.files) throw CloudException("快照存在文件/目录结构冲突，请先调整路径")
-            }
-        }
+        SyncDecisions.checkPaths(local, remote.files.keys, remote.directories)
     }
 
     private fun verifyLocal(files: Map<String, File>, expected: Map<String, LocalFingerprint>) {
@@ -330,9 +320,9 @@ class GitHubCloudClient(
         val created = apiObject("PUT", "/repos/${target.repository}/contents/README.md",
             JSONObject().put("message", "Initialize private snapshot repository")
                 .put("content", Base64.getEncoder().encodeToString(content.toByteArray(Charsets.UTF_8))))
-        val commit = created.getJSONObject("commit")
-        val seed = commit.gitSha()
-        if (commit.optJSONArray("parents")?.length() != 0) {
+        val seed = created.getJSONObject("commit").gitSha()
+        val seedCommit = apiObject("GET", "/repos/${target.repository}/git/commits/$seed")
+        if (seedCommit.getJSONArray("parents").length() != 0) {
             throw CloudException("初始化时远端发生变化，安全README可能已保留；请重新预览")
         }
         if (target.branch != info.defaultBranch) {
@@ -405,12 +395,14 @@ class GitHubCloudClient(
         val url = CloudChecks.httpsUrl(API + path)
         if (!CloudChecks.isApi(url) || !(path.startsWith("/repos/") || path == "/user")) throw CloudException("无效的GitHub API目标")
         val connection = connection(url, true, "application/vnd.github+json")
+        var writeStarted = false
         try {
             connection.requestMethod = method
             if (length != null) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 connection.setFixedLengthStreamingMode(length)
+                writeStarted = true
                 val output = BufferedOutputStream(connection.outputStream)
                 try { write(output); output.flush() } finally { runCatching { output.close() } }
             }
@@ -420,6 +412,9 @@ class GitHubCloudClient(
                 else readBounded(connection.errorStream, MAX_ERROR_BYTES)
             if (status !in accepted) throw httpFailure(connection, response, true)
             return ApiResponse(status, response)
+        } catch (error: CancellationException) {
+            if (writeStarted) throw CloudException("GitHub写请求已开始，取消不能撤销；结果未知，请刷新远端重新预览（空仓可能只保留README）")
+            throw error
         } catch (error: CloudException) {
             throw error
         } catch (_: IOException) {
