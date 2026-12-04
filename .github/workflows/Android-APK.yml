@@ -41,6 +41,7 @@ on:
       - feature/special-dictionary-profiles
       - feature/polyphonic-write-scope
       - feature/os4-library-filter-track
+      - feature/export-to-source-folder
     # 版本号回写只改 version.properties，不触发新的构建，避免自我循环。
     paths-ignore:
       - version.properties
@@ -59,7 +60,8 @@ jobs:
       (github.ref == 'refs/heads/main' ||
        github.ref == 'refs/heads/feature/special-dictionary-profiles' ||
        github.ref == 'refs/heads/feature/polyphonic-write-scope' ||
-       github.ref == 'refs/heads/feature/os4-library-filter-track')
+       github.ref == 'refs/heads/feature/os4-library-filter-track' ||
+       github.ref == 'refs/heads/feature/export-to-source-folder')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
