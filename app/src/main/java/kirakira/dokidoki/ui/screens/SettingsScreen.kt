@@ -253,12 +253,12 @@ fun SettingsScreen(
         ) {
             Column(Modifier.fillMaxWidth()) {
                 SettingsRow(
-                    title = "导出到导入文件夹",
+                    title = "导出到原文件夹",
                     switchOn = state.exportToSourceDirectory,
                     onSwitch = onSetExportToSourceDirectory,
                 )
                 SettingsRow(
-                    title = "导入文件夹",
+                    title = "原文件夹范围",
                     value = state.sourceDirectoryName,
                     valueColor = p.accent,
                     upDownArrow = false,
