@@ -266,7 +266,7 @@ fun GlassScrollableSegmentedTabRow(
                 }
             }
 
-    
+
         }
     }
 }
