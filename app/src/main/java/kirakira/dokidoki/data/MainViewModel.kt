@@ -1764,6 +1764,7 @@ class MainViewModel(
                             if (_state.value.processing || !outputStillCurrent()) false else {
                                 finishWrite()
                                 publishReplacement()
+                                persistSession()
                                 true
                             }
                         }
@@ -1785,8 +1786,8 @@ class MainViewModel(
                 checkActive = { activeContext.ensureActive() },
             )
             if (!patched) return@withLock false
-            withContext(NonCancellable + Dispatchers.Main.immediate) {
-                if (zipDetail == null) publishReplacement()
+            if (zipDetail == null) withContext(NonCancellable + Dispatchers.Main.immediate) {
+                publishReplacement()
                 persistSession()
             }
             true
