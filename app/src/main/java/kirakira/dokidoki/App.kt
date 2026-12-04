@@ -191,7 +191,19 @@ fun DictApp(viewModel: MainViewModel) {
                 }.distinct()
                 val sourceTreeUri = state.sourceDirectoryUri
                 if (uris.isNotEmpty() && !sourceTreeUri.isNullOrBlank()) {
-                    viewModel.importFiles(context.contentResolver, uris, sourceTreeUri)
+                    runCatching {
+                        val treeUri = Uri.parse(sourceTreeUri)
+                        uris.map { uri ->
+                            DocumentsContract.buildDocumentUriUsingTree(
+                                treeUri,
+                                DocumentsContract.getDocumentId(uri),
+                            )
+                        }
+                    }.onSuccess { treeScopedUris ->
+                        viewModel.importFiles(context.contentResolver, treeScopedUris, sourceTreeUri)
+                    }.onFailure {
+                        Toast.makeText(context, "无法读取所选文件的原目录路径", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
