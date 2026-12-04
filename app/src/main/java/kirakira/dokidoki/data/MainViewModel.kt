@@ -698,10 +698,47 @@ class MainViewModel(
 
     private data class ImportedFile(val file: DictFile, val input: InputFile)
 
+    /** Resolve the selected file's parent within the retained SAF tree permission. */
+    private fun sourceDirectoryFor(
+        resolver: ContentResolver,
+        sourceTreeUri: String,
+        selectedUri: Uri,
+    ): SourceDirectoryLocation? {
+        return try {
+            val treeUri = Uri.parse(sourceTreeUri)
+            val treeDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+            val selectedDocumentId = DocumentsContract.getDocumentId(selectedUri)
+            val treeAwareUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, selectedDocumentId)
+            val pathIds = runCatching { DocumentsContract.findDocumentPath(resolver, treeAwareUri)?.path.orEmpty() }
+                .getOrDefault(emptyList())
+            if (pathIds.size >= 2 && pathIds.first() == treeDocumentId && pathIds.last() == selectedDocumentId) {
+                val parentDocumentId = pathIds[pathIds.lastIndex - 1]
+                val relativePath = pathIds.drop(1).dropLast(1).mapNotNull { documentId ->
+                    runCatching {
+                        queryName(resolver, DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId))
+                    }.getOrNull()?.takeIf { it.isNotBlank() && it != "未命名词库" }
+                }.joinToString("/")
+                SourceDirectoryLocation(sourceTreeUri, parentDocumentId, relativePath)
+            } else {
+                // ExternalStorageProvider IDs contain a relative path; use it when findDocumentPath is unsupported.
+                val prefix = if (treeDocumentId.endsWith(":")) treeDocumentId else treeDocumentId + "/"
+                if (!selectedDocumentId.startsWith(prefix)) return null
+                val components = selectedDocumentId.removePrefix(prefix).trim('/').split('/').filter { it.isNotEmpty() }
+                if (components.isEmpty()) return null
+                val parentComponents = components.dropLast(1)
+                val parentDocumentId = if (parentComponents.isEmpty()) treeDocumentId
+                    else prefix + parentComponents.joinToString("/")
+                SourceDirectoryLocation(sourceTreeUri, parentDocumentId, parentComponents.joinToString("/"))
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun importFiles(
         resolver: ContentResolver,
         uris: List<Uri>,
-        sourceDirectories: Map<String, SourceDirectoryLocation> = emptyMap(),
+        sourceTreeUri: String? = null,
     ) {
         if (uris.isEmpty()) return
         val importSettings = _state.value
@@ -717,11 +754,20 @@ class MainViewModel(
             val importFailures = mutableListOf<String>()
             try {
                 val imported = withContext(Dispatchers.IO) {
+                    val sourceDirectories = sourceTreeUri?.let { treeUri ->
+                        uris.mapNotNull { uri ->
+                            sourceDirectoryFor(resolver, treeUri, uri)?.let { uri.toString() to it }
+                        }.toMap()
+                    }.orEmpty()
                     if (!sessionInputDirectory.exists() && !sessionInputDirectory.mkdirs()) {
                         throw IllegalStateException("无法创建导入暂存目录")
                     }
                     uris.mapNotNull { uri ->
                         try {
+                            val sourceDirectory = sourceDirectories[uri.toString()]
+                            if (sourceTreeUri != null && sourceDirectory == null) {
+                                throw IllegalArgumentException("所选文件不在授权目录内，无法确定原文件夹")
+                            }
                             val name = queryName(resolver, uri)
                             if (name.endsWith(".tsv", ignoreCase = true)) {
                                 throw IllegalArgumentException("暂不支持 TSV 文件")
@@ -755,7 +801,7 @@ class MainViewModel(
                                     id = id,
                                     sizeBytes = target.length(),
                                     uri = uri.toString(),
-                                    sourceDirectory = sourceDirectories[uri.toString()],
+                                    sourceDirectory = sourceDirectory,
                                     modifiedAt = queryModified(resolver, uri),
                                     importedAt = System.currentTimeMillis(),
                                     specialFormat = detectSpecialFormat(name, target, formatSnapshot, encodingSnapshot),
@@ -1370,20 +1416,25 @@ class MainViewModel(
     }
 
     fun exportPayloadToConfiguredPath(payload: ExportPayload? = null): Boolean {
-        val requested = payload ?: pendingExport ?: return false
+        val target = payload ?: pendingExport ?: return false
         val snapshot = _state.value
-        val sourceWriteback = snapshot.exportToSourceDirectory && requested.entries.any { it.sourceDirectory != null }
-        val target = if (sourceWriteback && requested.entries.size > 1) requested.copy(asZip = false) else requested
-        val needsFallback = sourceWriteback && target.entries.any { it.sourceDirectory == null }
-        if (snapshot.exportDirectoryUri == null && !exportStore.canWriteDefaultDownload() &&
-            (!sourceWriteback || needsFallback)
-        ) return false
-        pendingExport = target
+        val sourceWriteback = snapshot.exportToSourceDirectory
+        if (sourceWriteback && target.entries.any { it.sourceDirectory == null }) {
+            _state.update {
+                it.copy(message = "缺少原文件夹记录，请从设置的授权目录重新选择并导入这些文件")
+            }
+            return true
+        }
+        val exportTarget = if (sourceWriteback && target.entries.size > 1) target.copy(asZip = false) else target
+        if (!sourceWriteback && snapshot.exportDirectoryUri == null && !exportStore.canWriteDefaultDownload()) {
+            return false
+        }
+        pendingExport = exportTarget
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 if (!sourceWriteback) {
                     exportStore.save(
-                        payload = target,
+                        payload = exportTarget,
                         directoryUri = snapshot.exportDirectoryUri,
                         directoryName = snapshot.exportDirectoryName,
                         conflictMode = snapshot.exportConflictMode,
@@ -1392,28 +1443,26 @@ class MainViewModel(
                     val savedResults = mutableListOf<ExportWriteResult>()
                     val failedNames = mutableListOf<String>()
                     val failureMessages = mutableListOf<String>()
-                    for (entry in target.entries) {
-                        val source = entry.sourceDirectory
-                        val directoryUri = source?.treeUri ?: snapshot.exportDirectoryUri
-                        val directoryName = if (source != null) {
-                            val rootName = runCatching { exportStore.directoryName(Uri.parse(source.treeUri)) }
-                                .getOrNull()?.takeIf { it.isNotBlank() } ?: snapshot.sourceDirectoryName
-                            listOf(rootName, source.relativePath).filter { it.isNotBlank() }.joinToString("/")
-                        } else snapshot.exportDirectoryName
-                        val single = target.copy(
+                    for (entry in exportTarget.entries) {
+                        val source = requireNotNull(entry.sourceDirectory)
+                        val rootName = runCatching { exportStore.directoryName(Uri.parse(source.treeUri)) }
+                            .getOrNull()?.takeIf { it.isNotBlank() } ?: snapshot.sourceDirectoryName
+                        val directoryName = listOf(rootName, source.relativePath)
+                            .filter { it.isNotBlank() }.joinToString("/")
+                        val single = exportTarget.copy(
                             name = entry.name,
                             entries = listOf(entry),
-                            fileId = if (target.entries.size == 1) target.fileId else null,
+                            fileId = if (exportTarget.entries.size == 1) exportTarget.fileId else null,
                             asZip = true,
                             selectionSnapshot = null,
                         )
                         try {
                             savedResults += exportStore.save(
                                 payload = single,
-                                directoryUri = directoryUri,
+                                directoryUri = source.treeUri,
                                 directoryName = directoryName,
                                 conflictMode = snapshot.exportConflictMode,
-                                destinationDocumentId = source?.parentDocumentId,
+                                destinationDocumentId = source.parentDocumentId,
                             )
                         } catch (error: CancellationException) {
                             throw error
@@ -1428,17 +1477,16 @@ class MainViewModel(
                     val warnings = savedResults.mapNotNull { it.cleanupWarning }.toMutableList()
                     if (failureMessages.isNotEmpty()) warnings += "部分导出失败：" + failureMessages.joinToString("；")
                     ExportWriteResult(
-                        fileName = if (target.entries.size == 1) savedResults.first().fileName
-                            else savedResults.size.toString() + "/" + target.entries.size + " 个文件",
-                        locationLabel = if (target.entries.all { it.sourceDirectory != null }) "各自导入文件夹"
-                            else "导入文件夹和导出路径",
+                        fileName = if (exportTarget.entries.size == 1) savedResults.first().fileName
+                            else savedResults.size.toString() + "/" + exportTarget.entries.size + " 个文件",
+                        locationLabel = "各自原文件夹",
                         cleanupWarning = warnings.takeIf { it.isNotEmpty() }?.joinToString("；"),
                         failedFiles = failedNames,
                     )
                 }
             }.onSuccess { saved ->
-                if (pendingExport === target) pendingExport = null
-                if (saved.failedFiles.isEmpty()) markExported(target)
+                if (pendingExport === exportTarget) pendingExport = null
+                if (saved.failedFiles.isEmpty()) markExported(exportTarget)
                 _state.update { state ->
                     state.copy(message = saved.cleanupWarning ?: ("已导出：" + saved.locationLabel + "/" + saved.fileName))
                 }
@@ -1448,8 +1496,7 @@ class MainViewModel(
                     state.copy(
                         message = when {
                             error !is SecurityException -> error.message ?: "导出失败"
-                            snapshot.exportToSourceDirectory && target.entries.any { it.sourceDirectory != null } ->
-                                "原文件夹授权已失效，请重新选择来源文件夹"
+                            sourceWriteback -> "原文件夹授权已失效，请重新选择来源文件夹"
                             snapshot.exportDirectoryUri != null -> "导出目录权限已失效，请重新选择导出路径"
                             else -> "无法写入 Download，请在设置中选择导出路径"
                         },
@@ -1459,7 +1506,6 @@ class MainViewModel(
         }
         return true
     }
-
     fun exportTo(resolver: ContentResolver, uri: Uri) {
         val payload = pendingExport ?: return
         viewModelScope.launch(Dispatchers.IO) {
