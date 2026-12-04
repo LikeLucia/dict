@@ -1,13 +1,13 @@
-# 构建已签名的 Release APK；main 推送只构建，只有手动 Release 才发版。
+# 构建已签名的 Release APK；master 推送只构建，只有手动 Release 才发版。
 #
 # 版本号规则：
-#   推送 main：只构建，versionName 不变，versionCode +1，产物上传 workflow artifact
+#   推送 master：只构建，versionName 不变，versionCode +1，产物上传 workflow artifact
 #   手动 Release（Actions → Android APK → Run workflow，publish_release=true）：
 #     versionName 末段 +1（到 9 进位中段，2.3.9 -> 2.4.0），versionCode +1，并发布 GitHub Release
 #
 # 触发方式：
-#   - push 到 main：自动构建，只上传 artifact
-#   - workflow_dispatch：publish_release=true 时按发布处理（仅 main 有效），false 时等同一次普通构建
+#   - push 到 master：自动构建，只上传 artifact
+#   - workflow_dispatch：publish_release=true 时按发布处理（仅 master 有效），false 时等同一次普通构建
 # 版本号回写提交会推回触发本次运行的分支。
 #
 # 需要的仓库 Secrets：
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Publish as a GitHub Release (bumps versionName; main only)
+        description: Publish as a GitHub Release (bumps versionName; master only)
         required: true
         default: false
         type: boolean
@@ -37,11 +37,7 @@ on:
         type: string
   push:
     branches:
-      - main
-      - feature/special-dictionary-profiles
-      - feature/polyphonic-write-scope
-      - feature/os4-library-filter-track
-      - feature/export-to-source-folder
+      - master
     # 版本号回写只改 version.properties，不触发新的构建，避免自我循环。
     paths-ignore:
       - version.properties
@@ -57,11 +53,7 @@ jobs:
   build-signed:
     if: >-
       github.actor != 'github-actions[bot]' &&
-      (github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/feature/special-dictionary-profiles' ||
-       github.ref == 'refs/heads/feature/polyphonic-write-scope' ||
-       github.ref == 'refs/heads/feature/os4-library-filter-track' ||
-       github.ref == 'refs/heads/feature/export-to-source-folder')
+      github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -79,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "push" ]; then
-            # main 的普通推送也只构建，发版必须手动触发。
+            # master 的普通推送也只构建，发版必须手动触发。
             PUBLISH=false
             DRAFT=false
             echo "push event: build only, no GitHub Release"
