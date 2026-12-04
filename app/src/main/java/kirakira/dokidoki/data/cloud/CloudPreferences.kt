@@ -30,8 +30,7 @@ data class CloudProfile(
     val lastCommit: String = "",
 ) {
     fun location() = GitHubLocation(repository.trim(), branch.trim(), directory.trim())
-    fun targetKey() = listOf(repository.trim().lowercase(), branch.trim(), directory.trim(), sourceTree).joinToString("
-")
+    fun targetKey() = listOf(repository.trim().lowercase(), branch.trim(), directory.trim(), sourceTree).joinToString("\n")
 }
 
 internal class CloudPreferences(context: Context) {
