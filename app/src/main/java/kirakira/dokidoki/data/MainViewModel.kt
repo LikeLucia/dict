@@ -1515,6 +1515,7 @@ class MainViewModel(
                     )
                 } else {
                     val savedResults = mutableListOf<ExportWriteResult>()
+                    val destinationLabels = mutableListOf<String>()
                     val failedNames = mutableListOf<String>()
                     val failureMessages = mutableListOf<String>()
                     for (entry in exportTarget.entries) {
@@ -1532,7 +1533,7 @@ class MainViewModel(
                         )
                         try {
                             val localDirectoryPath = source.localDirectoryPath
-                            savedResults += if (!localDirectoryPath.isNullOrBlank()) {
+                            val savedFile = if (!localDirectoryPath.isNullOrBlank()) {
                                 exportStore.saveToSourceDirectory(
                                     payload = single,
                                     directoryPath = localDirectoryPath,
@@ -1547,6 +1548,12 @@ class MainViewModel(
                                     destinationDocumentId = source.parentDocumentId,
                                 )
                             }
+                            savedResults += savedFile
+                            val destinationDirectory = if (!localDirectoryPath.isNullOrBlank())
+                                source.relativePath else directoryName
+                            destinationLabels += listOf(destinationDirectory, savedFile.fileName)
+                                .filter { it.isNotBlank() }
+                                .joinToString("/")
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Exception) {
@@ -1562,8 +1569,7 @@ class MainViewModel(
                     ExportWriteResult(
                         fileName = if (exportTarget.entries.size == 1) savedResults.first().fileName
                             else savedResults.size.toString() + "/" + exportTarget.entries.size + " 个文件",
-                        locationLabel = if (exportTarget.entries.all { !it.sourceDirectory?.localDirectoryPath.isNullOrBlank() })
-                            "各自原路径" else "各自原文件夹",
+                        locationLabel = destinationLabels.joinToString("、"),
                         cleanupWarning = warnings.takeIf { it.isNotEmpty() }?.joinToString("；"),
                         failedFiles = failedNames,
                     )
@@ -1572,7 +1578,11 @@ class MainViewModel(
                 if (pendingExport === exportTarget) pendingExport = null
                 if (saved.failedFiles.isEmpty()) markExported(exportTarget)
                 _state.update { state ->
-                    state.copy(message = saved.cleanupWarning ?: ("已导出：" + saved.locationLabel + "/" + saved.fileName))
+                    state.copy(message = saved.cleanupWarning ?: if (sourceWriteback) {
+                        "已导出：" + saved.locationLabel
+                    } else {
+                        "已导出：" + saved.locationLabel + "/" + saved.fileName
+                    })
                 }
                 viewModelScope.launch { persistSession() }
             }.onFailure { error ->
