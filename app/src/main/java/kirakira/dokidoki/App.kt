@@ -183,10 +183,10 @@ fun DictApp(viewModel: MainViewModel) {
         val sourceFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == android.app.Activity.RESULT_OK) {
                 val data = result.data
-                val uris = buildList {
-                    data?.data?.let(::add)
+                val uris = buildList<Uri> {
+                    data?.data?.let { add(it) }
                     data?.clipData?.let { clip ->
-                        for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(::add)
+                        for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let { add(it) }
                     }
                 }.distinct()
                 val sourceTreeUri = state.sourceDirectoryUri
