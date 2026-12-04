@@ -113,6 +113,9 @@ class MainViewModel(
                         sortDescending = saved.sortDescending,
                         reportSortMode = saved.reportSortMode,
                         reportSortDescending = saved.reportSortDescending,
+                        sourceDirectoryUri = saved.sourceDirectoryUri,
+                        sourceDirectoryName = saved.sourceDirectoryName,
+                        exportToSourceDirectory = saved.exportToSourceDirectory,
                         exportDirectoryUri = saved.exportDirectoryUri,
                         exportDirectoryName = saved.exportDirectoryName,
                         exportConflictMode = saved.exportConflictMode,
@@ -227,7 +230,7 @@ class MainViewModel(
         val root = AtomicFile(sessionFile).openRead().bufferedReader(Charsets.UTF_8).use { reader ->
             readSessionMetadata(reader, sessionDetailDirectory).also { restoredLegacySession = it.optInt("version") == 1 }
         }
-        require(root.optInt("version") in 1..2) { "不支持的记录版本" }
+        require(root.optInt("version") in 1..3) { "不支持的记录版本" }
         val files = root.optJSONArray("files") ?: JSONArray()
         val restoredFiles = List(files.length()) { index ->
             val item = files.getJSONObject(index)
@@ -242,6 +245,15 @@ class MainViewModel(
                 hasOutput = item.optBoolean("hasOutput"),
                 modifiedAt = item.optLong("modifiedAt"),
                 importedAt = item.optLong("importedAt", 0L),
+                sourceDirectory = item.optJSONObject("sourceDirectory")?.let { source ->
+                    val treeUri = source.optString("treeUri").takeIf { it.startsWith("content://") }
+                    val parentDocumentId = source.optString("parentDocumentId").takeIf { it.isNotBlank() }
+                    if (treeUri != null && parentDocumentId != null) SourceDirectoryLocation(
+                        treeUri = treeUri,
+                        parentDocumentId = parentDocumentId,
+                        relativePath = source.optString("relativePath"),
+                    ) else null
+                },
                 polyphonicHandled = item.optBoolean("polyphonicHandled"),
                 processedAt = item.optLong("processedAt"),
                 specialFormat = item.optJSONObject("specialFormat")?.let { SpecialDictionaryFormat.fromJsonObject(it) },
@@ -341,7 +353,7 @@ class MainViewModel(
     }
 
     private fun encodeSessionSnapshot(snapshot: SessionSnapshot): JSONObject = JSONObject().apply {
-        put("version", 2)
+        put("version", 3)
         put("currentFileId", snapshot.currentFileId ?: JSONObject.NULL)
         put("files", JSONArray().apply { snapshot.files.forEach { put(encodeDictFile(it)) } })
         put("resultsByFile", JSONObject().apply {
@@ -378,6 +390,11 @@ class MainViewModel(
         put("hasOutput", file.hasOutput)
         put("modifiedAt", file.modifiedAt)
         put("importedAt", file.importedAt)
+        put("sourceDirectory", file.sourceDirectory?.let { source -> JSONObject().apply {
+            put("treeUri", source.treeUri)
+            put("parentDocumentId", source.parentDocumentId)
+            put("relativePath", source.relativePath)
+        } } ?: JSONObject.NULL)
         put("polyphonicHandled", file.polyphonicHandled)
         put("processedAt", file.processedAt)
         put("specialFormat", file.specialFormat?.toJsonObject() ?: JSONObject.NULL)
@@ -602,6 +619,42 @@ class MainViewModel(
         viewModelScope.launch { themeStore.setMultiFileExportMode(mode) }
     }
 
+    fun setExportToSourceDirectory(enabled: Boolean) {
+        if (enabled && _state.value.sourceDirectoryUri.isNullOrBlank()) {
+            _state.update { it.copy(message = "请先设置导入文件夹") }
+            return
+        }
+        _state.update { it.copy(exportToSourceDirectory = enabled) }
+        viewModelScope.launch { themeStore.setExportToSourceDirectory(enabled) }
+    }
+
+    fun setSourceDirectory(uri: Uri, enableWriteback: Boolean = false) {
+        viewModelScope.launch {
+            runCatching {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }.onFailure {
+                _state.update { state -> state.copy(message = "目录授权失败，请重新选择") }
+                return@launch
+            }
+            val name = withContext(Dispatchers.IO) {
+                exportStore.directoryName(uri) ?: "未选择"
+            }
+            _state.update {
+                it.copy(
+                    sourceDirectoryUri = uri.toString(),
+                    sourceDirectoryName = name,
+                    exportToSourceDirectory = it.exportToSourceDirectory || enableWriteback,
+                    message = "导入文件夹已设为：" + name,
+                )
+            }
+            themeStore.setSourceDirectory(uri.toString(), name)
+            if (enableWriteback) themeStore.setExportToSourceDirectory(true)
+        }
+    }
+
     fun setExportDirectory(uri: Uri) {
         viewModelScope.launch {
             runCatching {
@@ -645,7 +698,11 @@ class MainViewModel(
 
     private data class ImportedFile(val file: DictFile, val input: InputFile)
 
-    fun importFiles(resolver: ContentResolver, uris: List<Uri>) {
+    fun importFiles(
+        resolver: ContentResolver,
+        uris: List<Uri>,
+        sourceDirectories: Map<String, SourceDirectoryLocation> = emptyMap(),
+    ) {
         if (uris.isEmpty()) return
         val importSettings = _state.value
         val formatSnapshot = importSettings.specialProfiles.map {
@@ -698,6 +755,7 @@ class MainViewModel(
                                     id = id,
                                     sizeBytes = target.length(),
                                     uri = uri.toString(),
+                                    sourceDirectory = sourceDirectories[uri.toString()],
                                     modifiedAt = queryModified(resolver, uri),
                                     importedAt = System.currentTimeMillis(),
                                     specialFormat = detectSpecialFormat(name, target, formatSnapshot, encodingSnapshot),
@@ -1096,7 +1154,11 @@ class MainViewModel(
                     val exportName = ExportNaming.safeName(exportOutput.name)
                     autoExportPayload = ExportPayload(
                         exportName,
-                        listOf(ExportEntry(exportName, exportOutput.file)),
+                        listOf(ExportEntry(
+                            exportName,
+                            exportOutput.file,
+                            _state.value.files.firstOrNull { it.id == exportId }?.sourceDirectory,
+                        )),
                         fileId = exportId,
                     )
                 }
@@ -1255,30 +1317,32 @@ class MainViewModel(
     }
 
     fun requestExportFiles(ids: Set<String>): ExportPayload? {
-        val outputs = ids.flatMap { outputsByFile[it].orEmpty() }
         val current = _state.value
+        val sourceDirectories = current.files.mapNotNull { file -> file.id?.let { it to file.sourceDirectory } }.toMap()
+        val outputs = ids.flatMap { id -> outputsByFile[id].orEmpty().map { it to sourceDirectories[id] } }
         val selectionSnapshot = current.selectedFileIds.takeIf { current.selectionMode && it == ids }
         return prepareExport(outputs, fileId = ids.singleOrNull(), selectionSnapshot = selectionSnapshot)
     }
 
     private fun prepareExport(
-        outputs: List<ProcessOutput>,
+        outputs: List<Pair<ProcessOutput, SourceDirectoryLocation?>>,
         fileId: String?,
         selectionSnapshot: Set<String>?,
     ): ExportPayload? {
         if (outputs.isEmpty()) return null
         val payload = if (outputs.size == 1) {
-            val name = ExportNaming.safeName(outputs.first().name)
+            val (output, sourceDirectory) = outputs.first()
+            val name = ExportNaming.safeName(output.name)
             ExportPayload(
-                name, listOf(ExportEntry(name, outputs.first().file)),
+                name, listOf(ExportEntry(name, output.file, sourceDirectory)),
                 fileId = fileId, selectionSnapshot = selectionSnapshot,
             )
         } else {
             val used = mutableSetOf<String>()
             ExportPayload(
                 "dict-batch.zip",
-                outputs.map { output ->
-                    ExportEntry(uniqueEntryName(ExportNaming.safeName(output.name), used), output.file)
+                outputs.map { (output, sourceDirectory) ->
+                    ExportEntry(uniqueEntryName(ExportNaming.safeName(output.name), used), output.file, sourceDirectory)
                 },
                 selectionSnapshot = selectionSnapshot,
             )
@@ -1306,23 +1370,75 @@ class MainViewModel(
     }
 
     fun exportPayloadToConfiguredPath(payload: ExportPayload? = null): Boolean {
-        val target = payload ?: pendingExport ?: return false
-        pendingExport = target
+        val requested = payload ?: pendingExport ?: return false
         val snapshot = _state.value
-        if (snapshot.exportDirectoryUri == null && !exportStore.canWriteDefaultDownload()) {
-            return false
-        }
+        val sourceWriteback = snapshot.exportToSourceDirectory && requested.entries.any { it.sourceDirectory != null }
+        val target = if (sourceWriteback && requested.entries.size > 1) requested.copy(asZip = false) else requested
+        val needsFallback = sourceWriteback && target.entries.any { it.sourceDirectory == null }
+        if (snapshot.exportDirectoryUri == null && !exportStore.canWriteDefaultDownload() &&
+            (!sourceWriteback || needsFallback)
+        ) return false
+        pendingExport = target
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                exportStore.save(
-                    payload = target,
-                    directoryUri = snapshot.exportDirectoryUri,
-                    directoryName = snapshot.exportDirectoryName,
-                    conflictMode = snapshot.exportConflictMode,
-                )
+                if (!sourceWriteback) {
+                    exportStore.save(
+                        payload = target,
+                        directoryUri = snapshot.exportDirectoryUri,
+                        directoryName = snapshot.exportDirectoryName,
+                        conflictMode = snapshot.exportConflictMode,
+                    )
+                } else {
+                    val savedResults = mutableListOf<ExportWriteResult>()
+                    val failedNames = mutableListOf<String>()
+                    val failureMessages = mutableListOf<String>()
+                    for (entry in target.entries) {
+                        val source = entry.sourceDirectory
+                        val directoryUri = source?.treeUri ?: snapshot.exportDirectoryUri
+                        val directoryName = if (source != null) {
+                            val rootName = runCatching { exportStore.directoryName(Uri.parse(source.treeUri)) }
+                                .getOrNull()?.takeIf { it.isNotBlank() } ?: snapshot.sourceDirectoryName
+                            listOf(rootName, source.relativePath).filter { it.isNotBlank() }.joinToString("/")
+                        } else snapshot.exportDirectoryName
+                        val single = target.copy(
+                            name = entry.name,
+                            entries = listOf(entry),
+                            fileId = if (target.entries.size == 1) target.fileId else null,
+                            asZip = true,
+                            selectionSnapshot = null,
+                        )
+                        try {
+                            savedResults += exportStore.save(
+                                payload = single,
+                                directoryUri = directoryUri,
+                                directoryName = directoryName,
+                                conflictMode = snapshot.exportConflictMode,
+                                destinationDocumentId = source?.parentDocumentId,
+                            )
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            failedNames += entry.name
+                            failureMessages += entry.name + ": " + (error.message ?: "导出失败")
+                        }
+                    }
+                    if (savedResults.isEmpty()) {
+                        throw IllegalStateException(failureMessages.joinToString("；").ifBlank { "导出失败" })
+                    }
+                    val warnings = savedResults.mapNotNull { it.cleanupWarning }.toMutableList()
+                    if (failureMessages.isNotEmpty()) warnings += "部分导出失败：" + failureMessages.joinToString("；")
+                    ExportWriteResult(
+                        fileName = if (target.entries.size == 1) savedResults.first().fileName
+                            else savedResults.size.toString() + "/" + target.entries.size + " 个文件",
+                        locationLabel = if (target.entries.all { it.sourceDirectory != null }) "各自导入文件夹"
+                            else "导入文件夹和导出路径",
+                        cleanupWarning = warnings.takeIf { it.isNotEmpty() }?.joinToString("；"),
+                        failedFiles = failedNames,
+                    )
+                }
             }.onSuccess { saved ->
                 if (pendingExport === target) pendingExport = null
-                markExported(target)
+                if (saved.failedFiles.isEmpty()) markExported(target)
                 _state.update { state ->
                     state.copy(message = saved.cleanupWarning ?: ("已导出：" + saved.locationLabel + "/" + saved.fileName))
                 }
@@ -1332,6 +1448,8 @@ class MainViewModel(
                     state.copy(
                         message = when {
                             error !is SecurityException -> error.message ?: "导出失败"
+                            snapshot.exportToSourceDirectory && target.entries.any { it.sourceDirectory != null } ->
+                                "原文件夹授权已失效，请重新选择来源文件夹"
                             snapshot.exportDirectoryUri != null -> "导出目录权限已失效，请重新选择导出路径"
                             else -> "无法写入 Download，请在设置中选择导出路径"
                         },

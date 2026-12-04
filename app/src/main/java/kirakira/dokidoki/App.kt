@@ -65,9 +65,11 @@ import kirakira.dokidoki.data.InputEncoding
 import kirakira.dokidoki.data.ToneMode
 import kirakira.dokidoki.data.MainViewModel
 import kirakira.dokidoki.data.MultiFileExportMode
+import kirakira.dokidoki.data.SourceDirectoryLocation
 import kirakira.dokidoki.data.SpecialDictionaryFormat
 import kirakira.dokidoki.data.ThemeMode
 import kirakira.dokidoki.ui.components.DictBottomBar
+import kirakira.dokidoki.ui.components.SourceFolderImportDialog
 import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.components.LocalBottomBarBackdrop
 import kirakira.dokidoki.ui.components.LocalPageActive
@@ -157,6 +159,8 @@ fun DictApp(viewModel: MainViewModel) {
         }
         var showDeleteConfirm by remember { mutableStateOf(false) }
         var showExportZipDialog by remember { mutableStateOf(false) }
+        var showSourceImportDialog by remember { mutableStateOf(false) }
+        var enableSourceWritebackAfterFolderPick by remember { mutableStateOf(false) }
         var pendingBatchExport by remember { mutableStateOf<ExportPayload?>(null) }
         var detailFileId by remember { mutableStateOf<String?>(null) }
         var aboutOpen by remember { mutableStateOf(false) }
@@ -173,6 +177,10 @@ fun DictApp(viewModel: MainViewModel) {
         val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) viewModel.setExportDirectory(uri)
         }
+        val sourceFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) viewModel.setSourceDirectory(uri, enableSourceWritebackAfterFolderPick)
+            enableSourceWritebackAfterFolderPick = false
+        }
         val startExport: (ExportPayload, Boolean) -> Unit = { payload, asZip ->
             val target = payload.copy(asZip = asZip)
             if (!viewModel.exportPayloadToConfiguredPath(target)) {
@@ -188,7 +196,11 @@ fun DictApp(viewModel: MainViewModel) {
             if (payload == null) {
                 Toast.makeText(context, "所选词库没有可导出的处理结果", Toast.LENGTH_SHORT).show()
             } else {
-                if (payload.entries.size > 1) {
+                if (payload.entries.size > 1 && state.exportToSourceDirectory &&
+                    payload.entries.any { it.sourceDirectory != null }
+                ) {
+                    startExport(payload, false)
+                } else if (payload.entries.size > 1) {
                     when (state.multiFileExportMode) {
                         MultiFileExportMode.ASK -> {
                             pendingBatchExport = payload
@@ -353,7 +365,17 @@ fun DictApp(viewModel: MainViewModel) {
                                                         state = state,
                                                         onSelectMode = viewModel::setProcessMode,
                                                         onStart = { viewModel.startProcessing() },
-                                                        onImport = { openLauncher.launch(arrayOf("*/*")) },
+                                                        onImport = {
+                                                            if (state.exportToSourceDirectory) {
+                                                                if (state.sourceDirectoryUri.isNullOrBlank()) {
+                                                                    Toast.makeText(context, "请先设置导入文件夹", Toast.LENGTH_SHORT).show()
+                                                                } else {
+                                                                    showSourceImportDialog = true
+                                                                }
+                                                            } else {
+                                                                openLauncher.launch(arrayOf("*/*"))
+                                                            }
+                                                        },
                                                         onOpenFile = viewModel::openLibraryFile,
                                                         bottomPadding = bottomPadding,
                                                     )
@@ -400,6 +422,20 @@ fun DictApp(viewModel: MainViewModel) {
                                                             runCatching { folderLauncher.launch(initial) }
                                                                 .onFailure { folderLauncher.launch(null) }
                                                         },
+                                                        onPickSourceDirectory = {
+                                                            val initial = state.sourceDirectoryUri?.let(Uri::parse)
+                                                            runCatching { sourceFolderLauncher.launch(initial) }
+                                                                .onFailure { sourceFolderLauncher.launch(null) }
+                                                        },
+                                                        onSetExportToSourceDirectory = { enabled ->
+                                                            if (enabled && state.sourceDirectoryUri.isNullOrBlank()) {
+                                                                enableSourceWritebackAfterFolderPick = true
+                                                                runCatching { sourceFolderLauncher.launch(null) }
+                                                                    .onFailure { sourceFolderLauncher.launch(null) }
+                                                            } else {
+                                                                viewModel.setExportToSourceDirectory(enabled)
+                                                            }
+                                                        },
                                                         onAbout = { aboutOpen = true },
                                                         onOpenThemeSettings = { themeSettingsOpen = true },
                                                         onOpenSpecialFormats = { specialFormatsOpen = true },
@@ -436,6 +472,30 @@ fun DictApp(viewModel: MainViewModel) {
                                                 payload?.let { startExport(it, true) }
                                             },
                                         )
+                                        if (showSourceImportDialog) {
+                                            val treeUri = state.sourceDirectoryUri
+                                            if (!treeUri.isNullOrBlank()) {
+                                                SourceFolderImportDialog(
+                                                    treeUriText = treeUri,
+                                                    onDismiss = { showSourceImportDialog = false },
+                                                    onImport = { selections ->
+                                                        showSourceImportDialog = false
+                                                        val locations = selections.associate { selection ->
+                                                            selection.documentUri.toString() to SourceDirectoryLocation(
+                                                                treeUri = treeUri,
+                                                                parentDocumentId = selection.parentDocumentId,
+                                                                relativePath = selection.relativeDirectory,
+                                                            )
+                                                        }
+                                                        viewModel.importFiles(
+                                                            context.contentResolver,
+                                                            selections.map { it.documentUri },
+                                                            locations,
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
                                         }
                                         }
                                         },
