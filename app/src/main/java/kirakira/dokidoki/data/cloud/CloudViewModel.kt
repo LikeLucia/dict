@@ -1,0 +1,288 @@
+package kirakira.dokidoki.data.cloud
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Upload/download state is intentionally separate from the offline dictionary-processing queue. */
+data class CloudUiState(
+    val profile: CloudProfile = CloudProfile(),
+    val loading: Boolean = true,
+    val busy: Boolean = false,
+    val cancellable: Boolean = true,
+    val progress: String = "",
+    val error: String? = null,
+    val tokenSaved: Boolean = false,
+    val assets: List<RemoteAsset> = emptyList(),
+    val upload: UploadPreview? = null,
+    val packagePaths: List<String> = emptyList(),
+    val installAdded: List<String> = emptyList(),
+    val installOverwritten: List<String> = emptyList(),
+    val installProtected: List<String> = emptyList(),
+    val installReady: Boolean = false,
+    val backups: Int = 0,
+)
+
+class CloudViewModel(context: Context) : ViewModel() {
+    private val context = context.applicationContext
+    private val resolver = context.contentResolver
+    private val preferences = CloudPreferences(context)
+    private val directories = CloudDirectoryStore(resolver)
+    private val _state = MutableStateFlow(CloudUiState())
+    val state = _state.asStateFlow()
+    private var token = ""
+    private var job: Job? = null
+    @Volatile private var worker: Job? = null
+    private var uploadClient: GitHubCloudClient? = null
+    private var uploadFiles = emptyMap<String, File>()
+    private var downloaded = emptyMap<String, File>()
+    private var install: CloudDirectoryStore.InstallPlan? = null
+    private val stages = File(context.cacheDir, "cloud-staging").apply { mkdirs() }
+    private val backups = File(context.noBackupFilesDir, "cloud-recovery").apply { mkdirs() }
+
+    init {
+        launchOperation("读取云端配置") {
+            try {
+                val saved = preferences.load()
+                token = saved.token
+                _state.update { it.copy(profile = saved.profile, tokenSaved = token.isNotEmpty()) }
+            } finally {
+                _state.update { it.copy(loading = false, backups = backups.listFiles()?.count { it.isDirectory } ?: 0) }
+            }
+            status("仅手动联网；方案文件不会自动上传或加工")
+        }
+    }
+
+    private fun check() { worker?.ensureActive() }
+    private fun status(value: String) { _state.update { it.copy(progress = value) } }
+    private fun client() = GitHubCloudClient(token, ::status, ::check)
+    private fun stage(): File = Files.createTempDirectory(stages.toPath(), "task-").toFile()
+
+    private fun launchOperation(label: String, cancellable: Boolean = true, action: suspend () -> Unit) {
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true, cancellable = cancellable, progress = label, error = null) }
+        job = viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    worker = currentCoroutineContext()[Job]
+                    action()
+                }
+            } catch (_: CancellationException) {
+                status("操作已取消；如曾开始上传，请刷新远端重新预览，不要假定未写入")
+            } catch (error: Exception) {
+                val message = if (error is CloudException || error is IllegalArgumentException) error.message else null
+                _state.update { it.copy(error = message ?: "云端操作失败，请检查网络、目录授权和剩余空间") }
+            } finally {
+                worker = null
+                _state.update { it.copy(busy = false, cancellable = true, backups = backups.listFiles()?.count { file -> file.isDirectory } ?: 0) }
+            }
+        }
+    }
+
+    fun cancel() { if (_state.value.cancellable) job?.cancel() }
+    fun dismissError() { _state.update { it.copy(error = null) } }
+
+    fun saveProfile(profile: CloudProfile) {
+        launchOperation("保存云端配置") {
+            preferences.save(profile, token)
+            uploadClient = null; uploadFiles = emptyMap(); install = null
+            _state.update { it.copy(profile = profile, upload = null, assets = emptyList(), installReady = false) }
+            status("配置已保存；GitHub API固定为 api.github.com")
+        }
+    }
+
+    fun saveToken(value: String) {
+        launchOperation("安全保存Token") {
+            val next = value.trim()
+            GitHubCloudClient(next) // Validate before writing; the value is never logged/exported.
+            preferences.save(_state.value.profile, next)
+            token = next; uploadClient = null
+            _state.update { it.copy(tokenSaved = next.isNotEmpty(), upload = null) }
+            status(if (next.isEmpty()) "Token已清除；公开下载仍可匿名使用" else "Token已由Android Keystore加密保存")
+        }
+    }
+
+    fun verifyToken() = launchOperation("验证GitHub Token") {
+        val login = client().verifyToken()
+        status("Token验证成功：$login；私有仓库还需对应仓库权限")
+    }
+
+    fun setDirectory(uri: Uri, source: Boolean) {
+        launchOperation("保存文件夹授权") {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            val old = _state.value.profile
+            val next = if (source) old.copy(sourceTree = uri.toString(), lastCommit = "", lastTarget = "") else old.copy(targetTree = uri.toString())
+            preferences.save(next, token)
+            uploadClient = null; uploadFiles = emptyMap(); install = null
+            _state.update { it.copy(profile = next, upload = null, installReady = false) }
+            status(if (source) "已绑定方案来源目录；修改文件后需重新预览" else "已绑定下载目标目录；不会自动覆盖")
+        }
+    }
+
+    fun previewUpload() = launchOperation("扫描方案源文件并核对远端") {
+        uploadClient = null; uploadFiles = emptyMap()
+        _state.update { it.copy(upload = null) }
+        val profile = _state.value.profile
+        if (profile.sourceTree.isEmpty()) throw CloudException("请先选择本地方案目录")
+        val files = directories.snapshot(Uri.parse(profile.sourceTree), stage(), ::check)
+        val connection = client()
+        val last = profile.lastCommit.takeIf { profile.lastTarget == profile.targetKey() && it.isNotEmpty() }
+        val preview = connection.previewUpload(profile.location(), files, last)
+        uploadFiles = files; uploadClient = connection
+        _state.update { it.copy(upload = preview) }
+        status("上传预览已就绪；远端独有文件保留，不传播删除")
+    }
+
+    fun confirmUpload(allowConflicts: Boolean) = launchOperation("核对快照并上传", cancellable = false) {
+        val profile = _state.value.profile
+        val preview = _state.value.upload ?: throw CloudException("请先重新预览")
+        if (preview.conflicts.isNotEmpty() && !allowConflicts) throw CloudException("存在远端差异，请先拉取或明确确认使用本地版本")
+        val connection = uploadClient ?: throw CloudException("上传预览已失效")
+        uploadClient = null
+        _state.update { it.copy(upload = null) }
+        directories.verifySnapshot(Uri.parse(profile.sourceTree), uploadFiles, ::check)
+        val result = connection.upload(profile.location(), uploadFiles, preview)
+        val saved = profile.copy(lastTarget = profile.targetKey(), lastCommit = result.commit)
+        preferences.save(saved, token)
+        _state.update { it.copy(profile = saved) }
+        status("仓库已同步 ${result.changedFiles} 个文件（${result.commit.take(12)}）；Actions/Release尚未确认，请另行查看")
+    }
+
+    fun loadAssets() = launchOperation("读取Release附件") {
+        val profile = _state.value.profile
+        val assets = client().releaseAssets(profile.downloadRepository.trim(), profile.releaseTag.trim().ifEmpty { "latest" })
+        _state.update { it.copy(assets = assets) }
+        status(if (assets.isEmpty()) "该Release没有可下载附件" else "请选择附件；固定Release可能同时保留多个版本")
+    }
+
+    private fun clearDownload() {
+        downloaded = emptyMap(); install = null
+        _state.update { it.copy(packagePaths = emptyList(), installReady = false, installAdded = emptyList(), installOverwritten = emptyList(), installProtected = emptyList()) }
+    }
+
+    private fun stagePackage(file: File, name: String) {
+        val files = if (SafePackage.isZip(file)) {
+            status("自动安全解压ZIP，保留包内目录")
+            val target = File(file.parentFile, "extracted")
+            SafePackage.extractZip(file, target, ::check).associateWith { File(target, it) }
+        } else {
+            if (name.endsWith(".zip", true)) throw CloudException("返回内容不是ZIP，已拒绝作为方案包安装")
+            mapOf(SafePackage.safeRelativePath(name) to file)
+        }
+        if (files.isEmpty()) throw CloudException("下载包没有文件")
+        downloaded = files
+        _state.update { it.copy(packagePaths = files.keys.sorted()) }
+        status("下载暂存完成：${files.size}个文件；未写入目标、未加工、未执行脚本")
+    }
+
+    fun downloadAsset(asset: RemoteAsset) = launchOperation("下载Release附件") {
+        clearDownload()
+        val file = client().download(asset, File(stage(), "payload"))
+        stagePackage(file, asset.name)
+    }
+
+    fun downloadCustom() = launchOperation("下载自定义公开HTTPS链接") {
+        clearDownload()
+        val profile = _state.value.profile
+        val name = SafePackage.safeRelativePath(profile.fileName.trim())
+        if ('/' in name) throw CloudException("保存文件名不能含目录")
+        val file = client().downloadUrl(profile.customUrl.trim(), File(stage(), "payload"))
+        stagePackage(file, name)
+    }
+
+    fun downloadRepository(directory: Boolean) = launchOperation("从固定提交下载仓库内容") {
+        clearDownload()
+        val profile = _state.value.profile
+        val connection = client()
+        val root = stage()
+        if (!directory) {
+            val asset = connection.repositoryFile(profile.downloadRepository.trim(), profile.downloadRef.trim(), profile.downloadPath.trim())
+            stagePackage(connection.download(asset, File(root, "payload")), asset.name)
+        } else {
+            val assets = connection.repositoryFiles(profile.downloadRepository.trim(), profile.downloadRef.trim(), profile.downloadPath.trim())
+            val files = linkedMapOf<String, File>()
+            for ((path, asset) in assets) {
+                check()
+                val file = File(root, path)
+                if (!file.parentFile!!.isDirectory && !file.parentFile!!.mkdirs()) throw CloudException("无法创建下载目录")
+                files[path] = connection.download(asset, file)
+            }
+            downloaded = files
+            _state.update { it.copy(packagePaths = files.keys.sorted()) }
+            status("仓库目录已暂存，全部来自同一提交；未写入目标目录")
+        }
+    }
+
+    fun stripOuterDirectory() {
+        if (_state.value.busy || downloaded.isEmpty()) return
+        val prefixes = downloaded.keys.map { it.substringBefore('/', "") }.toSet()
+        if (prefixes.size != 1 || prefixes.single().isEmpty()) {
+            _state.update { it.copy(error = "不是统一的单层外目录，不能移除") }; return
+        }
+        downloaded = downloaded.mapKeys { it.key.substringAfter('/') }
+        install = null
+        _state.update { it.copy(packagePaths = downloaded.keys.sorted(), installReady = false) }
+    }
+
+    fun previewInstall() = launchOperation("检查目标新增、覆盖及保护文件") {
+        install = null
+        _state.update { it.copy(installReady = false) }
+        val target = _state.value.profile.targetTree
+        if (target.isEmpty()) throw CloudException("请先选择下载目标目录")
+        val plan = directories.preview(Uri.parse(target), downloaded, ::check)
+        install = plan
+        _state.update { it.copy(installReady = true, installAdded = plan.added, installOverwritten = plan.overwritten, installProtected = plan.protected) }
+        status("写入预览就绪：不删除额外文件，已有custom补丁默认保护，覆盖前先备份")
+    }
+
+    fun confirmInstall() = launchOperation("备份并写入文件", cancellable = false) {
+        val plan = install ?: throw CloudException("请先重新预览目标目录")
+        install = null
+        _state.update { it.copy(installReady = false) }
+        val count = directories.install(plan, File(backups, UUID.randomUUID().toString()), ::check)
+        status("文件写入完成：$count 项；恢复备份保留。未执行词库加工或输入法部署")
+    }
+
+    /** User-triggered SAF export only; credentials are never part of this archive. */
+    fun exportTo(uri: Uri, recovery: Boolean = false) = launchOperation("导出ZIP") {
+        val files = if (recovery) backups.walkTopDown().filter { it.isFile }.associateBy { it.relativeTo(backups).invariantSeparatorsPath } else downloaded
+        if (files.isEmpty()) throw CloudException("没有可导出的暂存文件或恢复备份")
+        val output = resolver.openOutputStream(uri, "wt") ?: throw CloudException("导出目标不可写")
+        ZipOutputStream(output.buffered()).use { zip ->
+            for ((path, file) in files) {
+                check()
+                zip.putNextEntry(ZipEntry(SafePackage.safeRelativePath(path)))
+                file.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) { check(); val count = input.read(buffer); if (count < 0) break; if (count > 0) zip.write(buffer, 0, count) }
+                }
+                zip.closeEntry()
+            }
+        }
+        status("ZIP已导出；取消或失败的导出可能留下不完整文件，请勿使用")
+    }
+
+    fun exportWorkflow(uri: Uri) = launchOperation("导出方案仓库Action模板") {
+        (resolver.openOutputStream(uri, "wt") ?: throw CloudException("模板导出目标不可写")).use { output ->
+            context.assets.open("scheme-release.yml").use { it.copyTo(output) }
+        }
+        status("Action模板已导出；请核对main分支、scheme目录后自行放入私有方案仓库，App不会改写工作流")
+    }
+}
