@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -50,6 +51,8 @@ fun SourceFolderImportDialog(
         error = null
         try {
             entries = queryFolderEntries(context, treeUri, current.documentId)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (exception: Exception) {
             entries = emptyList()
             error = exception.message ?: "无法读取文件夹，请重新授权"
