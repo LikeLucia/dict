@@ -97,6 +97,11 @@ enum class InputEncoding(val label: String, val engineValue: String) {
     GB18030("GB18030", "GB18030"),
 }
 
+enum class ExportPathMode(val label: String) {
+    SOURCE("导出原路径"),
+    CUSTOM("指定目录"),
+}
+
 enum class ExportConflictMode(val label: String) {
     OVERWRITE("覆盖原文件"),
     RENAME("不覆盖，自动加序号"),
@@ -134,6 +139,8 @@ data class SourceDirectoryLocation(
     val treeUri: String,
     val parentDocumentId: String,
     val relativePath: String = "",
+    /** Canonical shared-storage parent for local document URIs; null for legacy SAF-only entries. */
+    val localDirectoryPath: String? = null,
 )
 
 data class ExportEntry(
@@ -314,6 +321,7 @@ data class DictUiState(
     val reportSortDescending: Boolean = false,
     val sourceDirectoryUri: String? = null,
     val sourceDirectoryName: String = "未选择",
+    val exportPathMode: ExportPathMode = ExportPathMode.CUSTOM,
     val exportToSourceDirectory: Boolean = false,
     val exportDirectoryUri: String? = null,
     val exportDirectoryName: String = "Download",
