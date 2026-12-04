@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.os.SystemClock
@@ -115,6 +116,7 @@ class MainViewModel(
                         reportSortDescending = saved.reportSortDescending,
                         sourceDirectoryUri = saved.sourceDirectoryUri,
                         sourceDirectoryName = saved.sourceDirectoryName,
+                        exportPathMode = saved.exportPathMode,
                         exportToSourceDirectory = saved.exportToSourceDirectory,
                         exportDirectoryUri = saved.exportDirectoryUri,
                         exportDirectoryName = saved.exportDirectoryName,
@@ -246,13 +248,23 @@ class MainViewModel(
                 modifiedAt = item.optLong("modifiedAt"),
                 importedAt = item.optLong("importedAt", 0L),
                 sourceDirectory = item.optJSONObject("sourceDirectory")?.let { source ->
+                    val localDirectoryPath = source.optString("localDirectoryPath").takeIf { it.isNotBlank() }
                     val treeUri = source.optString("treeUri").takeIf { it.startsWith("content://") }
                     val parentDocumentId = source.optString("parentDocumentId").takeIf { it.isNotBlank() }
-                    if (treeUri != null && parentDocumentId != null) SourceDirectoryLocation(
-                        treeUri = treeUri,
-                        parentDocumentId = parentDocumentId,
-                        relativePath = source.optString("relativePath"),
-                    ) else null
+                    when {
+                        localDirectoryPath != null -> SourceDirectoryLocation(
+                            treeUri = "",
+                            parentDocumentId = "",
+                            relativePath = source.optString("relativePath"),
+                            localDirectoryPath = localDirectoryPath,
+                        )
+                        treeUri != null && parentDocumentId != null -> SourceDirectoryLocation(
+                            treeUri = treeUri,
+                            parentDocumentId = parentDocumentId,
+                            relativePath = source.optString("relativePath"),
+                        )
+                        else -> null
+                    }
                 },
                 polyphonicHandled = item.optBoolean("polyphonicHandled"),
                 processedAt = item.optLong("processedAt"),
@@ -394,6 +406,7 @@ class MainViewModel(
             put("treeUri", source.treeUri)
             put("parentDocumentId", source.parentDocumentId)
             put("relativePath", source.relativePath)
+            put("localDirectoryPath", source.localDirectoryPath ?: JSONObject.NULL)
         } } ?: JSONObject.NULL)
         put("polyphonicHandled", file.polyphonicHandled)
         put("processedAt", file.processedAt)
@@ -619,13 +632,14 @@ class MainViewModel(
         viewModelScope.launch { themeStore.setMultiFileExportMode(mode) }
     }
 
-    fun setExportToSourceDirectory(enabled: Boolean) {
-        if (enabled && _state.value.sourceDirectoryUri.isNullOrBlank()) {
-            _state.update { it.copy(message = "请先设置导入文件夹") }
-            return
+    fun setExportPathMode(mode: ExportPathMode) {
+        _state.update {
+            it.copy(
+                exportPathMode = mode,
+                exportToSourceDirectory = mode == ExportPathMode.SOURCE,
+            )
         }
-        _state.update { it.copy(exportToSourceDirectory = enabled) }
-        viewModelScope.launch { themeStore.setExportToSourceDirectory(enabled) }
+        viewModelScope.launch { themeStore.setExportPathMode(mode) }
     }
 
     fun setSourceDirectory(uri: Uri, enableWriteback: Boolean = false) {
@@ -735,6 +749,55 @@ class MainViewModel(
         }
     }
 
+    /** Resolve only recognized local shared-storage document URIs; provider IDs are not paths. */
+    private fun localSourceDirectoryFor(uri: Uri): SourceDirectoryLocation? {
+        return try {
+            val roots = mutableListOf<File>()
+            val primaryRoot = runCatching { Environment.getExternalStorageDirectory().canonicalFile }.getOrNull()
+            primaryRoot?.let(roots::add)
+            appContext.getExternalFilesDirs(null).filterNotNull().forEach { appFiles ->
+                var root: File? = runCatching { appFiles.canonicalFile }.getOrNull()
+                repeat(4) { root = root?.parentFile }
+                root?.takeIf { it.isDirectory }?.let { candidate ->
+                    if (roots.none { it.path == candidate.path }) roots.add(candidate)
+                }
+            }
+
+            val sourcePath = when {
+                uri.scheme == "file" -> uri.path ?: return null
+                uri.authority == "com.android.externalstorage.documents" -> {
+                    val documentId = DocumentsContract.getDocumentId(uri)
+                    val separator = documentId.indexOf(':')
+                    if (separator <= 0) return null
+                    val volume = documentId.substring(0, separator)
+                    val relative = documentId.substring(separator + 1).trim('/')
+                    if (relative.isBlank() || relative.split('/').any { it == "." || it == ".." }) return null
+                    val root = if (volume.equals("primary", ignoreCase = true)) {
+                        primaryRoot
+                    } else {
+                        roots.firstOrNull { it.name.equals(volume, ignoreCase = true) }
+                    } ?: return null
+                    File(root, relative).path
+                }
+                else -> return null
+            }
+            val file = File(sourcePath).canonicalFile
+            if (!file.isFile) return null
+            val parent = file.parentFile?.canonicalFile ?: return null
+            val root = roots.firstOrNull { parent.path == it.path || parent.path.startsWith(it.path + File.separator) }
+                ?: return null
+            val relativePath = parent.relativeTo(root).invariantSeparatorsPath
+            SourceDirectoryLocation(
+                treeUri = "",
+                parentDocumentId = "",
+                relativePath = relativePath,
+                localDirectoryPath = parent.path,
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun importFiles(
         resolver: ContentResolver,
         uris: List<Uri>,
@@ -764,7 +827,8 @@ class MainViewModel(
                     }
                     uris.mapNotNull { uri ->
                         try {
-                            val sourceDirectory = sourceDirectories[uri.toString()]
+                            val sourceDirectory = if (sourceTreeUri != null) sourceDirectories[uri.toString()]
+                                else localSourceDirectoryFor(uri)
                             if (sourceTreeUri != null && sourceDirectory == null) {
                                 throw IllegalArgumentException("所选文件不在授权目录内，无法确定原文件夹")
                             }
@@ -1418,11 +1482,20 @@ class MainViewModel(
     fun exportPayloadToConfiguredPath(payload: ExportPayload? = null): Boolean {
         val target = payload ?: pendingExport ?: return false
         val snapshot = _state.value
-        val sourceWriteback = snapshot.exportToSourceDirectory
-        if (sourceWriteback && target.entries.any { it.sourceDirectory == null }) {
+        val sourceWriteback = snapshot.exportPathMode == ExportPathMode.SOURCE || snapshot.exportToSourceDirectory
+        if (sourceWriteback && target.entries.any { entry ->
+                val source = entry.sourceDirectory
+                source == null || (source.localDirectoryPath.isNullOrBlank() &&
+                    (source.treeUri.isBlank() || source.parentDocumentId.isBlank()))
+            }) {
             _state.update {
-                it.copy(message = "缺少原文件夹记录，请从设置的授权目录重新选择并导入这些文件")
+                it.copy(message = "无法识别所选文件的原路径；云盘或第三方文件来源请改用“指定目录”导出")
             }
+            return true
+        }
+        if (sourceWriteback && target.entries.any { !it.sourceDirectory?.localDirectoryPath.isNullOrBlank() } &&
+            !exportStore.canWriteSourcePaths()) {
+            _state.update { it.copy(message = "请在系统设置中允许 kirakira 管理共享存储文件后再导出原路径") }
             return true
         }
         val exportTarget = if (sourceWriteback && target.entries.size > 1) target.copy(asZip = false) else target
@@ -1457,13 +1530,22 @@ class MainViewModel(
                             selectionSnapshot = null,
                         )
                         try {
-                            savedResults += exportStore.save(
-                                payload = single,
-                                directoryUri = source.treeUri,
-                                directoryName = directoryName,
-                                conflictMode = snapshot.exportConflictMode,
-                                destinationDocumentId = source.parentDocumentId,
-                            )
+                            val localDirectoryPath = source.localDirectoryPath
+                            savedResults += if (!localDirectoryPath.isNullOrBlank()) {
+                                exportStore.saveToSourceDirectory(
+                                    payload = single,
+                                    directoryPath = localDirectoryPath,
+                                    conflictMode = snapshot.exportConflictMode,
+                                )
+                            } else {
+                                exportStore.save(
+                                    payload = single,
+                                    directoryUri = source.treeUri,
+                                    directoryName = directoryName,
+                                    conflictMode = snapshot.exportConflictMode,
+                                    destinationDocumentId = source.parentDocumentId,
+                                )
+                            }
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Exception) {
@@ -1479,7 +1561,8 @@ class MainViewModel(
                     ExportWriteResult(
                         fileName = if (exportTarget.entries.size == 1) savedResults.first().fileName
                             else savedResults.size.toString() + "/" + exportTarget.entries.size + " 个文件",
-                        locationLabel = "各自原文件夹",
+                        locationLabel = if (exportTarget.entries.all { !it.sourceDirectory?.localDirectoryPath.isNullOrBlank() })
+                            "各自原路径" else "各自原文件夹",
                         cleanupWarning = warnings.takeIf { it.isNotEmpty() }?.joinToString("；"),
                         failedFiles = failedNames,
                     )
@@ -1496,6 +1579,8 @@ class MainViewModel(
                     state.copy(
                         message = when {
                             error !is SecurityException -> error.message ?: "导出失败"
+                            sourceWriteback && target.entries.any { !it.sourceDirectory?.localDirectoryPath.isNullOrBlank() } ->
+                                "无法访问原文件夹，请检查所有文件访问权限及系统目录限制"
                             sourceWriteback -> "原文件夹授权已失效，请重新选择来源文件夹"
                             snapshot.exportDirectoryUri != null -> "导出目录权限已失效，请重新选择导出路径"
                             else -> "无法写入 Download，请在设置中选择导出路径"
