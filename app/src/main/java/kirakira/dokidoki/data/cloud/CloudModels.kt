@@ -37,6 +37,7 @@ data class UploadPreview(
     val remoteOnly: List<String>,
     val conflicts: List<String>,
     val remoteAhead: List<String> = emptyList(),
+    val privateRepository: Boolean = true,
 ) {
     val hasChanges: Boolean get() = added.isNotEmpty() || changed.isNotEmpty()
 }

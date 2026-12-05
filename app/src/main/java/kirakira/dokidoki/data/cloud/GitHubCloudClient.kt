@@ -134,10 +134,10 @@ class GitHubCloudClient(
     /** Retain this exact preview and this client instance until the user confirms the preview. */
     @Synchronized
     fun previewUpload(location: GitHubLocation, files: Map<String, File>, lastCommit: String?): UploadPreview = guarded {
-        val info = privateRepository(CloudChecks.repository(location.repository))
+        val info = uploadRepository(CloudChecks.repository(location.repository))
         val target = target(location, info)
         val previous = lastCommit?.let(CloudChecks::commit)
-        onProgress("核对本地快照与私有仓库")
+        onProgress("核对本地快照与目标仓库")
         val head = currentHead(target.repository, target.branch)
         val remote = remoteSnapshot(target, head)
         val local = localSnapshot(files)
@@ -151,10 +151,10 @@ class GitHubCloudClient(
         val conflicts = difference.conflicts
         if (currentHead(target.repository, target.branch) != head) throw staleRemote()
         val preview = UploadPreview(
-            target.branch, head, frozen(added), frozen(changed), unchanged, frozen(remoteOnly), frozen(conflicts), frozen(difference.remoteAhead),
+            target.branch, head, frozen(added), frozen(changed), unchanged, frozen(remoteOnly), frozen(conflicts), frozen(difference.remoteAhead), info.isPrivate,
         )
         if (plans.size >= 8) plans.clear()
-        plans[preview] = UploadPlan(target, head, remote.rootTree, local, added, changed, unchanged, remoteOnly, conflicts)
+        plans[preview] = UploadPlan(target, head, remote.rootTree, local, added, changed, unchanged, remoteOnly, conflicts, info.isPrivate)
         preview
     }
 
@@ -164,8 +164,10 @@ class GitHubCloudClient(
         val plan = plans[preview] ?: throw CloudException("预览已失效，请使用同一客户端重新预览")
         if (preview.branch != plan.target.branch || preview.head != plan.head || preview.added != plan.added ||
             preview.changed != plan.changed || preview.unchanged != plan.unchanged ||
-            preview.remoteOnly != plan.remoteOnly || preview.conflicts != plan.conflicts || preview.remoteAhead.isNotEmpty()) throw CloudException("预览已变化，请重新预览")
-        val info = privateRepository(CloudChecks.repository(location.repository))
+            preview.remoteOnly != plan.remoteOnly || preview.conflicts != plan.conflicts || preview.remoteAhead.isNotEmpty() ||
+            preview.privateRepository != plan.isPrivate) throw CloudException("预览已变化，请重新预览")
+        val info = uploadRepository(CloudChecks.repository(location.repository))
+        if (info.isPrivate != plan.isPrivate) throw visibilityChanged()
         if (target(location, info) != plan.target) throw CloudException("上传目标已变化，请重新预览")
         verifyLocal(files, plan.local)
         if (currentHead(plan.target.repository, plan.target.branch) != plan.head) throw staleRemote()
@@ -174,7 +176,7 @@ class GitHubCloudClient(
         if (paths.isEmpty()) {
             return@guarded UploadResult(plan.head ?: throw CloudException("空仓库没有可上传文件"), plan.target.branch, 0)
         }
-        privateRepository(plan.target.repository)
+        if (uploadRepository(plan.target.repository).isPrivate != plan.isPrivate) throw visibilityChanged()
         var baseHead = plan.head
         var rootTree = plan.rootTree
         if (baseHead == null) {
@@ -201,7 +203,7 @@ class GitHubCloudClient(
                 .put("tree", newTree).put("parents", JSONArray().put(baseHead))).gitSha()
         // Check again immediately before publication. Blobs/trees/commits above are not visible snapshots yet.
         verifyLocal(files, plan.local)
-        privateRepository(plan.target.repository)
+        if (uploadRepository(plan.target.repository).isPrivate != plan.isPrivate) throw visibilityChanged()
         if (currentHead(plan.target.repository, plan.target.branch) != baseHead) throw staleRemote()
         checkCancelled()
         onProgress("一次提交发布完整快照")
@@ -227,7 +229,7 @@ class GitHubCloudClient(
         downloadTo(CloudChecks.httpsUrl(url), destination, 0, null, false)
     }
 
-    private data class RepositoryInfo(val defaultBranch: String)
+    private data class RepositoryInfo(val defaultBranch: String, val isPrivate: Boolean)
     private data class Target(val repository: String, val branch: String, val directory: String)
     private data class RemoteFile(val sha: String)
     private data class RemoteSnapshot(
@@ -236,7 +238,7 @@ class GitHubCloudClient(
     private data class UploadPlan(
         val target: Target, val head: String?, val rootTree: String?, val local: Map<String, LocalFingerprint>,
         val added: List<String>, val changed: List<String>, val unchanged: Int,
-        val remoteOnly: List<String>, val conflicts: List<String>,
+        val remoteOnly: List<String>, val conflicts: List<String>, val isPrivate: Boolean,
     )
     private data class ApiResponse(val status: Int, val text: String)
 
@@ -247,11 +249,12 @@ class GitHubCloudClient(
         return Target(CloudChecks.repository(location.repository), branch, directory)
     }
 
-    private fun privateRepository(repository: String): RepositoryInfo {
-        if (accessToken.isEmpty()) throw CloudException("上传私有仓库需要具有该仓库写权限的GitHub Token")
+    private fun uploadRepository(repository: String): RepositoryInfo {
+        if (accessToken.isEmpty()) throw CloudException("上传需要具有目标仓库写权限的GitHub Token")
         val json = apiObject("GET", "/repos/$repository")
-        if (json.opt("private") != true) throw CloudException("上传目标必须保持private=true，已停止发布快照")
-        return RepositoryInfo(CloudChecks.ref(json.optString("default_branch", "").ifEmpty { "main" }))
+        val isPrivate = json.opt("private") as? Boolean ?: throw CloudException("仓库可见性元数据不完整")
+        // GitHub enforces token/branch write permissions for both public and private destinations.
+        return RepositoryInfo(CloudChecks.ref(json.optString("default_branch", "").ifEmpty { "main" }), isPrivate)
     }
 
     private fun currentHead(repository: String, branch: String): String? {
@@ -342,10 +345,10 @@ class GitHubCloudClient(
 
     private fun initializeEmpty(target: Target, info: RepositoryInfo): String {
         if (currentHead(target.repository, target.branch) != null) throw staleRemote()
-        privateRepository(target.repository)
-        val content = "# Private scheme snapshots\n\nInitialized safely before the first complete scheme snapshot.\n"
+        if (uploadRepository(target.repository).isPrivate != info.isPrivate) throw visibilityChanged()
+        val content = "# Scheme snapshots\n\nInitialized safely before the first complete scheme snapshot.\n"
         val created = apiObject("PUT", "/repos/${target.repository}/contents/README.md",
-            JSONObject().put("message", "Initialize private snapshot repository")
+            JSONObject().put("message", "Initialize snapshot repository")
                 .put("content", Base64.getEncoder().encodeToString(content.toByteArray(Charsets.UTF_8))))
         val seed = created.getJSONObject("commit").gitSha()
         val seedCommit = apiObject("GET", "/repos/${target.repository}/git/commits/$seed")
@@ -596,6 +599,7 @@ class GitHubCloudClient(
     }
 
     private fun JSONObject.gitSha(): String = CloudChecks.commit(getString("sha"))
+    private fun visibilityChanged() = CloudException("仓库可见性已变化，请重新检查并确认上传")
     private fun staleRemote() = CloudException("远端HEAD在预览后变化，请重新预览；未强制覆盖远端")
     private fun frozen(values: List<String>): List<String> = Collections.unmodifiableList(values.toList())
 
