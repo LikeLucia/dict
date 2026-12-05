@@ -142,7 +142,9 @@ class CloudAndroidTest {
             require(name.matches(Regex("cloud-[a-z-]+\\.png")))
             val path = "/data/local/tmp/$name"
             device.executeShellCommand("screencap -p $path")
-            assertTrue("Missing screenshot $name", device.executeShellCommand("test -s $path && echo READY").contains("READY"))
+            // UiAutomation uses Runtime.exec, not an interactive shell (no && or redirection).
+            val size = device.executeShellCommand("stat -c %s $path").trim().toLongOrNull() ?: 0L
+            assertTrue("Missing screenshot $name", size > 0)
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { models += ViewModelProvider(it)[CloudViewModel::class.java] }; click("云端")
