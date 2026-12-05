@@ -48,11 +48,9 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # This action executes each script line in a separate shell; keep status and pulls together.
           script: |
-            ./gradlew :app:connectedDebugAndroidTest --no-daemon
-            adb pull /sdcard/Android/data/kirakira.dokidoki.cloudpreview/files/cloud-editor.png app/build/cloud-editor.png
-            adb pull /sdcard/Android/data/kirakira.dokidoki.cloudpreview/files/cloud-downloads.png app/build/cloud-downloads.png
-            adb pull /sdcard/Android/data/kirakira.dokidoki.cloudpreview/files/cloud-connection-dark.png app/build/cloud-connection-dark.png
+            set +e; ./gradlew :app:connectedDebugAndroidTest --no-daemon; RESULT=$?; adb pull /sdcard/Android/data/kirakira.dokidoki.cloudpreview/files/cloud-editor.png app/build/cloud-editor.png; adb pull /sdcard/Android/data/kirakira.dokidoki.cloudpreview/files/cloud-downloads.png app/build/cloud-downloads.png; adb pull /sdcard/Android/data/kirakira.dokidoki.cloudpreview/files/cloud-connection-dark.png app/build/cloud-connection-dark.png; exit "$RESULT"
       - name: Upload Android reports and screenshots
         if: always()
         uses: actions/upload-artifact@v6

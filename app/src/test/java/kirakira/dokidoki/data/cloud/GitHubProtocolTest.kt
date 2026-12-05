@@ -308,4 +308,117 @@ class GitHubProtocolTest {
         assertThrows(CloudException::class.java) { client.previewUpload(GitHubLocation("owner/repo", "missing"), mapOf("a" to file), null) }
         assertTrue(requests.all { it.requestMethod == "GET" })
     }
+
+    /** Nonempty destination: tests the actual client, not only the comparison helper. */
+    private fun existingClient(file: File, remoteBlob: String = "9".repeat(40),
+        headAtRead: (Int) -> String = { seed }, visibilityAtRead: (Int) -> Boolean = { false },
+        afterCommit: () -> Unit = {}, patchStatus: Int = 200,
+    ): Pair<GitHubCloudClient, MutableList<Reply>> {
+        var headReads = 0
+        var visibilityReads = 0
+        val requests = mutableListOf<Reply>()
+        val blob = CloudChecks.gitBlobSha(file)
+        val subtree = "4".repeat(40)
+        val client = GitHubCloudClient("sample-token").apply {
+            connectionFactory = { url ->
+                val (code, body) = when {
+                    url.path == "/repos/owner/repo" -> 200 to """{"private":${visibilityAtRead(++visibilityReads)},"default_branch":"main"}"""
+                    url.path.endsWith("/git/ref/heads/main") -> 200 to """{"object":{"type":"commit","sha":"${headAtRead(++headReads)}"}}"""
+                    url.path.endsWith("/git/commits/$seed") -> 200 to """{"tree":{"sha":"$tree"}}"""
+                    url.path.endsWith("/git/trees/$tree") -> 200 to """{"truncated":false,"tree":[{"path":"scheme","type":"tree","sha":"$subtree"}]}"""
+                    url.path.endsWith("/git/trees/$subtree") -> 200 to """{"truncated":false,"tree":[{"path":"a.yaml","type":"blob","mode":"100644","sha":"$remoteBlob"},{"path":"remote-only.yaml","type":"blob","mode":"100644","sha":"${"8".repeat(40)}"}]}"""
+                    url.path.endsWith("/git/blobs") -> 201 to """{"sha":"$blob"}"""
+                    url.path.endsWith("/git/trees") -> 201 to """{"sha":"$tree"}"""
+                    url.path.endsWith("/git/commits") -> 201 to """{"sha":"$commit"}"""
+                    url.path.endsWith("/git/refs/heads/main") -> patchStatus to """{"object":{"sha":"$commit"}}"""
+                    else -> error("Unexpected existing-repository request: ${url.path}")
+                }
+                Reply(url, code, body.toByteArray(), response = {
+                    if (url.path.endsWith("/git/commits") && requests.last().requestMethod == "POST") afterCommit()
+                }).also { requests += it }
+            }
+        }
+        return client to requests
+    }
+
+    @Test fun nonemptyUploadKeepsRemoteOnlyFilesThroughTheCompleteBaseTree() {
+        val file = temporary.newFile().apply { writeText("local") }
+        val (client, requests) = existingClient(file)
+        val files = mapOf("a.yaml" to file); val location = GitHubLocation("owner/repo")
+        val preview = client.previewUpload(location, files, null)
+        assertEquals(listOf("remote-only.yaml"), preview.remoteOnly)
+        assertEquals(listOf("a.yaml"), preview.conflicts)
+        client.upload(location, files, preview)
+        val payload = JSONObject(requests.single { it.url.path.endsWith("/git/trees") }.sent.toString("UTF-8"))
+        assertEquals(tree, payload.getString("base_tree"))
+        assertEquals(1, payload.getJSONArray("tree").length())
+        assertEquals("scheme/a.yaml", payload.getJSONArray("tree").getJSONObject(0).getString("path"))
+        assertFalse(JSONObject(requests.single { it.requestMethod == "PATCH" }.sent.toString("UTF-8")).getBoolean("force"))
+    }
+
+    @Test fun localSnapshotChangingAfterConfirmationStopsBeforeAnyWrite() {
+        val file = temporary.newFile().apply { writeText("local") }
+        val (client, requests) = existingClient(file)
+        val files = mapOf("a.yaml" to file); val location = GitHubLocation("owner/repo")
+        val preview = client.previewUpload(location, files, null)
+        file.writeText("changed")
+        assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        assertTrue(requests.all { it.requestMethod == "GET" })
+    }
+
+    @Test fun remoteHeadChangingBeforeUploadStopsBeforeAnyWrite() {
+        val file = temporary.newFile().apply { writeText("local") }
+        val (client, requests) = existingClient(file, headAtRead = { if (it >= 3) commit else seed })
+        val files = mapOf("a.yaml" to file); val location = GitHubLocation("owner/repo")
+        val preview = client.previewUpload(location, files, null)
+        assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        assertTrue(requests.all { it.requestMethod == "GET" })
+    }
+
+    @Test fun remoteHeadChangingImmediatelyBeforePublicationDoesNotPatchTheRefOrReplay() {
+        val file = temporary.newFile().apply { writeText("local") }
+        val (client, requests) = existingClient(file, headAtRead = { if (it >= 4) commit else seed })
+        val files = mapOf("a.yaml" to file); val location = GitHubLocation("owner/repo")
+        val preview = client.previewUpload(location, files, null)
+        assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        assertTrue(requests.any { it.requestMethod == "POST" })
+        assertFalse(requests.any { it.requestMethod == "PATCH" })
+        val count = requests.size
+        assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        assertEquals(count, requests.size)
+    }
+
+    @Test fun localSnapshotChangingDuringTheWriteCannotPublishTheOldPlan() {
+        val file = temporary.newFile().apply { writeText("local") }
+        val (client, requests) = existingClient(file, afterCommit = { file.writeText("changed after blob upload") })
+        val files = mapOf("a.yaml" to file); val location = GitHubLocation("owner/repo")
+        val preview = client.previewUpload(location, files, null)
+        assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        assertFalse(requests.any { it.requestMethod == "PATCH" })
+        val count = requests.size
+        assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        assertEquals(count, requests.size)
+    }
+
+    @Test fun lateVisibilityChangeRequiresANewConfirmationWithoutPublication() {
+        val file = temporary.newFile().apply { writeText("local") }
+        val (client, requests) = existingClient(file, visibilityAtRead = { it >= 4 })
+        val files = mapOf("a.yaml" to file); val location = GitHubLocation("owner/repo")
+        val preview = client.previewUpload(location, files, null)
+        val failure = assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        assertTrue(failure.message.orEmpty().contains("可见性"))
+        assertFalse(requests.any { it.requestMethod == "PATCH" })
+    }
+
+    @Test fun branchProtectionRejectionCannotReplayTheConsumedNonforcePlan() {
+        val file = temporary.newFile().apply { writeText("local") }
+        val (client, requests) = existingClient(file, patchStatus = 403)
+        val files = mapOf("a.yaml" to file); val location = GitHubLocation("owner/repo")
+        val preview = client.previewUpload(location, files, null)
+        val failure = assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        assertTrue(failure.message.orEmpty().contains("分支保护"))
+        assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        val patch = requests.single { it.requestMethod == "PATCH" }
+        assertFalse(JSONObject(patch.sent.toString("UTF-8")).getBoolean("force"))
+    }
 }

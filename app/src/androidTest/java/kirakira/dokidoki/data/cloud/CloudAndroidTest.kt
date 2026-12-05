@@ -94,10 +94,28 @@ class CloudAndroidTest {
             main { vm.updateToken("new-token-after-storage-failure"); vm.prepareUpload() }
             await("pre-operation save failure") { !vm.state.value.busy && vm.state.value.error != null }
             assertTrue(vm.state.value.saving); assertEquals(before, file.readText()); assertEquals(token, saved().token)
-        } finally { assertTrue(blocker.delete()) }
+        } finally {
+            // AtomicFile.failWrite may already remove the failed .new path.
+            if (blocker.exists()) assertTrue(blocker.delete())
+        }
         main { vm.dismissError(); vm.flushConfigurationNow() }
         await("retry latest configuration") { runCatching { saved().token == "new-token-after-storage-failure" }.getOrDefault(false) }
         assertFalse(vm.state.value.saving)
+    }
+
+    @Test fun clearingTokenAndEditingTasksCannotResurrectTheOldCredential() {
+        CloudPreferences(context).save(CloudProfile(), token)
+        val vm = model()
+        main {
+            vm.updateToken("")
+            vm.addDownloadTasks("https://example.com/after-clear")
+            owners.single().clear()
+        }
+        await("credential clear and task save") {
+            !vm.state.value.saving && runCatching { saved().token.isEmpty() && saved().profile.downloadTasks.size == 1 }.getOrDefault(false)
+        }
+        assertFalse(JSONObject(file.readText()).has("token"))
+        assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias("kirakira.cloud.token.v1"))
     }
 
     @Test fun immediateClearPersistsTaskEditsAndEmptyListAcrossReload() {
