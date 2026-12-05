@@ -41,6 +41,7 @@ import kirakira.dokidoki.data.cloud.CloudViewModel
 import kirakira.dokidoki.data.cloud.DownloadPhase
 import kirakira.dokidoki.data.cloud.DownloadTask
 import kirakira.dokidoki.data.cloud.DownloadTaskProgress
+import kirakira.dokidoki.data.cloud.UploadBlacklist
 import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.DictTopBar
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
@@ -61,7 +62,9 @@ import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.MoveFile
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.utils.SinkFeedback
 
@@ -79,14 +82,19 @@ fun CloudScreen(
     val selectedPage = page.coerceIn(0, 1)
     val backdrop = LocalBarBackdrop.current?.rawBackdrop
     val restingBackdrop = rememberLayerBackdrop()
-    var draft by remember(state.profile.repository, state.profile.branch, state.profile.directory) { mutableStateOf(state.profile) }
+    var draft by remember(state.profile.repository, state.profile.branch, state.profile.directory, state.profile.uploadBlacklist) { mutableStateOf(state.profile) }
     var downloadToken by remember { mutableStateOf("") }
     var uploadToken by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<DownloadTask?>(null) }
     var conflictConfirmed by remember(state.upload) { mutableStateOf(false) }
     val enabled = (if (selectedPage == 0) state.downloadConfigurationReady else state.configurationReady) && !state.loading && !state.busy
     val targetSelected = state.profile.targetTree.isNotEmpty()
-    val dirty = draft.repository != state.profile.repository || draft.branch != state.profile.branch || draft.directory != state.profile.directory
+    val dirty = draft.repository != state.profile.repository || draft.branch != state.profile.branch ||
+        draft.directory != state.profile.directory || draft.uploadBlacklist != state.profile.uploadBlacklist
+    val blacklistError = remember(draft.uploadBlacklist) {
+        try { UploadBlacklist.compile(draft.uploadBlacklist); null }
+        catch (error: IllegalArgumentException) { error.message }
+    }
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, viewModel) {
@@ -118,6 +126,9 @@ fun CloudScreen(
                     if (enabled) viewModel.addDownloadTask()?.let { expandedTaskId = it }
                 }, size = 44.dp) {
                     Icon(MiuixIcons.Symbol.Add.toImageVector(), "新增任务", Modifier.size(28.dp), tint = DictTheme.palette.text)
+                } else GlassIconButton(onClick = { if (enabled) onPickDirectory(true) }, size = 44.dp) {
+                    Icon(MiuixIcons.Symbol.MoveFile.toImageVector(weight = SymbolWeights.Medium),
+                        "选择本地文件夹", Modifier.size(28.dp), tint = if (enabled) DictTheme.palette.text else DictTheme.palette.text2)
                 }
             }, bottomContent = {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
@@ -134,7 +145,7 @@ fun CloudScreen(
         Spacer(Modifier.height(8.dp))
         key(selectedPage) {
             CloudPanel("GitHub Token") {
-                CloudField("Token", if (selectedPage == 0) downloadToken else uploadToken,
+                CloudField("", if (selectedPage == 0) downloadToken else uploadToken,
                     state.configurationLoaded && !state.busy, secret = true,
                     description = if (selectedPage == 0) "下载 Token输入" else "上传 Token输入") { value ->
                     if (selectedPage == 0) { downloadToken = value; viewModel.updateDownloadToken(value) }
@@ -184,24 +195,20 @@ fun CloudScreen(
                     state.assets.forEach { asset -> CloudAction(asset.name, enabled && targetSelected) { viewModel.downloadAsset(asset) } }
                 }
             }
-            if (state.packagePaths.isNotEmpty()) {
-                CloudPanel("本次下载文件（${state.packagePaths.size}）") {
-                    CloudPaths(state.packagePaths)
-                    CloudAction("导出ZIP", enabled, onExportPackage)
-                }
-            }
         } else {
             CloudBusyLine(state, viewModel)
             CloudPanel("Sync") {
                 CloudField("仓库（owner/repo）", draft.repository, enabled) { draft = draft.copy(repository = it) }
                 CloudField("分支（留空使用默认）", draft.branch, enabled) { draft = draft.copy(branch = it) }
                 CloudField("仓库目录", draft.directory, enabled) { draft = draft.copy(directory = it) }
-                CloudAction("选择本地文件夹", enabled) { onPickDirectory(true) }
+                CloudField("上传黑名单（正则表达式）", draft.uploadBlacklist, enabled,
+                    description = "上传黑名单", singleLine = false) { draft = draft.copy(uploadBlacklist = it) }
+                CloudHint("每行一条正则，匹配相对路径（用 / 分隔）；命中不上传，不删除远端文件。")
+                blacklistError?.let { CloudHint(it) }
                 if (state.profile.sourceTree.isNotEmpty()) CloudHint("已选择本地文件夹")
-                if (dirty) CloudAction("保存上传配置", enabled) { viewModel.saveProfile(draft) }
-                TextButton("上传", enabled = enabled && !dirty && state.tokenSaved,
+                if (dirty) CloudAction("保存上传配置", enabled && blacklistError == null) { viewModel.saveProfile(draft) }
+                TextButton("上传", enabled = enabled && !dirty && state.tokenSaved && blacklistError == null,
                     onClick = viewModel::prepareUpload, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
-                if (!state.tokenSaved) CloudHint("请在上方填写有写权限的 Token")
             }
         }
     }
@@ -293,10 +300,12 @@ private fun DownloadTaskCard(
                     viewModel.updateDownloadTask(task.id) { it.copy(fileName = value) }
                 }
             }
-            if (expanded) state.downloadProgress[task.id]?.let { DownloadWriteDetails(it) }
+            if (expanded) state.downloadProgress[task.id]?.takeIf { it.phase != DownloadPhase.COMPLETE }?.let { DownloadWriteDetails(it) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 TextButton("下载", enabled = enabled && state.profile.targetTree.isNotEmpty() && task.url.isNotBlank(),
-                    onClick = { viewModel.downloadTask(task.id) }, colors = ButtonDefaults.textButtonColorsPrimary())
+                    onClick = { viewModel.downloadTask(task.id) }, colors = ButtonDefaults.textButtonColorsPrimary(),
+                    minHeight = ButtonDefaults.MinHeight - 5.dp,
+                    insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.5.dp))
             }
         }
     }
@@ -311,7 +320,7 @@ private fun DownloadProgress(id: String, progress: DownloadTaskProgress) {
         DownloadPhase.DOWNLOADING -> "下载中"
         DownloadPhase.EXTRACTING -> "解压中"
         DownloadPhase.WRITING -> "写入中"
-        DownloadPhase.COMPLETE -> "已完成"
+        DownloadPhase.COMPLETE -> return
         DownloadPhase.FAILED -> "失败"
         DownloadPhase.CANCELLED -> "已取消"
         DownloadPhase.NOT_STARTED -> "未开始"
@@ -404,11 +413,13 @@ private fun CloudAction(text: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CloudField(label: String, value: String, enabled: Boolean, secret: Boolean = false, description: String = label, onChange: (String) -> Unit) {
+private fun CloudField(label: String, value: String, enabled: Boolean, secret: Boolean = false,
+    description: String = label, singleLine: Boolean = true, onChange: (String) -> Unit) {
     val p = DictTheme.palette
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        CloudHint(label)
-        BasicTextField(value = value, onValueChange = onChange, enabled = enabled, singleLine = true,
+        if (label.isNotBlank()) CloudHint(label)
+        BasicTextField(value = value, onValueChange = onChange, enabled = enabled, singleLine = singleLine,
+            minLines = if (singleLine) 1 else 3,
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text, autoCorrectEnabled = false),
             textStyle = TextStyle(color = p.text, fontSize = 14.sp), cursorBrush = SolidColor(p.accent),

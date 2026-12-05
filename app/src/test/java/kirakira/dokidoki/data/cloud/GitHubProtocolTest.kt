@@ -196,6 +196,163 @@ class GitHubProtocolTest {
         assertEquals("Bearer sample-token", replies.single().getRequestProperty("Authorization"))
     }
 
+    @Test fun renamedReleaseMetadataAndAssetRedirectsKeepCredentialsOnlyOnTheApi() {
+        val body = "grammar".toByteArray()
+        val digest = CloudChecks.hex(java.security.MessageDigest.getInstance("SHA-256").digest(body))
+        for (credential in listOf("", "sample-token")) {
+            val replies = mutableListOf<Reply>()
+            val client = GitHubCloudClient(credential).apply {
+                connectionFactory = { url ->
+                    val reply = when (url.path) {
+                        "/repos/amzxyz/rime-lmdg/releases/tags/LTS" -> Reply(url, 301, byteArrayOf(), headers =
+                            mapOf("Location" to "https://api.github.com/repositories/42/releases/tags/LTS"))
+                        "/repositories/42/releases/tags/LTS" -> Reply(url, 200,
+                            """{"assets":[{"id":17,"name":"wanxiang-lts-zh-hans.gram","size":${body.size},"digest":"sha256:$digest"}]}""".toByteArray())
+                        "/repos/amzxyz/rime-lmdg/releases/assets/17" -> Reply(url, 301, byteArrayOf(), headers =
+                            mapOf("Location" to "/repositories/42/releases/assets/17"))
+                        "/repositories/42/releases/assets/17" -> Reply(url, 302, byteArrayOf(), headers =
+                            mapOf("Location" to "https://release-assets.githubusercontent.com/fixture.gram"))
+                        "/fixture.gram" -> Reply(url, 200, body, "application/octet-stream")
+                        else -> error("Unexpected release request: ${url.path}")
+                    }
+                    reply.also { replies += it }
+                }
+            }
+            val link = DownloadLinks.parse("https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram") as DownloadLink.Release
+            val asset = client.releaseAssets(link.repository, link.tag, link.latest).single()
+            assertEquals(link.assetName, asset.name)
+            assertArrayEquals(body, client.download(asset, temporary.newFolder().resolve(asset.name)).readBytes())
+            assertEquals(5, replies.size)
+            assertTrue(replies.all { it.requestMethod == "GET" && !it.instanceFollowRedirects })
+            replies.forEach { reply ->
+                assertEquals(if (credential.isNotEmpty() && reply.url.host == "api.github.com") "Bearer $credential" else null,
+                    reply.getRequestProperty("Authorization"))
+            }
+        }
+    }
+
+    @Test fun releaseMetadataRedirectsPreserveEncodedSlashTagsAndLatestSelection() {
+        for ((tag, latest, endpoint) in listOf(Triple("feature/LTS", false, "tags/feature%2FLTS"), Triple("latest", true, "latest"))) {
+            val replies = mutableListOf<Reply>()
+            val client = GitHubCloudClient("sample-token").apply {
+                connectionFactory = { url ->
+                    assertTrue(url.path.endsWith("/releases/$endpoint"))
+                    val target = if (latest) "/repos/new-owner/new-repo/releases/$endpoint" else "/repositories/42/releases/$endpoint"
+                    if (replies.isEmpty()) Reply(url, 308, byteArrayOf(), headers = mapOf("Location" to target)).also { replies += it }
+                    else Reply(url, 200, "{\"assets\":[]}".toByteArray()).also { replies += it }
+                }
+            }
+            assertTrue(client.releaseAssets("owner/repo", tag, latest).isEmpty())
+            assertEquals(2, replies.size)
+            assertTrue(replies.all { it.getRequestProperty("Authorization") == "Bearer sample-token" })
+        }
+    }
+
+    @Test fun releaseMetadataRejectsUnsafeOrChangedRedirectTargetsBeforeConnecting() {
+        val endpoint = "/repositories/42/releases/tags/LTS"
+        for (location in listOf(
+            "https://example.com$endpoint", "https://api.github.com.evil.test$endpoint", "http://api.github.com$endpoint",
+            "https://api.github.com:8443$endpoint", "https://user@api.github.com$endpoint", "https://api.github.com$endpoint#fragment",
+            "https://api.github.com/user", "https://api.github.com/repositories/42/releases/tags/other",
+            "https://api.github.com$endpoint?query=changed", "https://api.github.com/repositories/0/releases/tags/LTS",
+            "https://api.github.com/repos/owner/../releases/tags/LTS", "https://api.github.com/repos/owner/%2E%2E/releases/tags/LTS",
+            "https://api.github.com/repos/owner/repo%2Fother/releases/tags/LTS",
+        )) {
+            val replies = mutableListOf<Reply>()
+            val client = GitHubCloudClient("sample-token").apply {
+                connectionFactory = { url -> Reply(url, 301, byteArrayOf(), headers = mapOf("Location" to location)).also { replies += it } }
+            }
+            val failure = assertThrows(CloudException::class.java) { client.releaseAssets("owner/repo", "LTS", false) }
+            assertEquals(location, 1, replies.size)
+            assertFalse(failure.message.orEmpty().contains("sample-token"))
+            assertFalse(failure.message.orEmpty().contains(location))
+        }
+    }
+
+    @Test fun releaseMetadataStopsOnMissingLocationLoopsAndRedirectLimit() {
+        for (mode in listOf("missing", "loop", "limit")) {
+            val replies = mutableListOf<Reply>()
+            val client = GitHubCloudClient().apply {
+                connectionFactory = { url ->
+                    val headers = when (mode) {
+                        "missing" -> emptyMap()
+                        "loop" -> mapOf("Location" to if (replies.isEmpty()) "/repositories/42/releases/tags/LTS" else "/repos/owner/repo/releases/tags/LTS")
+                        else -> mapOf("Location" to "/repositories/${replies.size + 1}/releases/tags/LTS")
+                    }
+                    Reply(url, 301, byteArrayOf(), headers = headers).also { replies += it }
+                }
+            }
+            assertThrows(CloudException::class.java) { client.releaseAssets("owner/repo", "LTS", false) }
+            assertEquals(when (mode) { "missing" -> 1; "loop" -> 2; else -> 6 }, replies.size)
+        }
+    }
+
+    @Test fun releaseMetadataErrorsDoNotRetryOrFallbackToAnAnonymousRequest() {
+        for (status in listOf(401, 403, 404, 429, 500)) {
+            val replies = mutableListOf<Reply>()
+            val client = GitHubCloudClient("sample-token").apply {
+                connectionFactory = { url -> Reply(url, status, "{}".toByteArray()).also { replies += it } }
+            }
+            assertThrows(CloudException::class.java) { client.releaseAssets("owner/repo", "LTS", false) }
+            assertEquals(1, replies.size)
+            assertEquals("Bearer sample-token", replies.single().getRequestProperty("Authorization"))
+        }
+    }
+
+    @Test fun downloadRedirectChainCannotRestoreAuthorizationAfterLeavingTheApi() {
+        val replies = mutableListOf<Reply>()
+        val client = GitHubCloudClient("sample-token").apply {
+            connectionFactory = { url ->
+                val next = when (url.path) {
+                    "/repos/a/b/releases/assets/1" -> "https://cdn.example.com/hop"
+                    "/hop" -> "https://api.github.com/repos/a/b/releases/assets/2"
+                    "/repos/a/b/releases/assets/2" -> "https://cdn.example.com/final"
+                    else -> null
+                }
+                Reply(url, if (next == null) 200 else 302, "x".toByteArray(), "application/octet-stream",
+                    if (next == null) emptyMap() else mapOf("Location" to next)).also { replies += it }
+            }
+        }
+        assertEquals("x", client.download(RemoteAsset("a", "https://api.github.com/repos/a/b/releases/assets/1", 1),
+            temporary.newFolder().resolve("asset")).readText())
+        assertEquals(4, replies.size)
+        assertEquals("Bearer sample-token", replies.first().getRequestProperty("Authorization"))
+        assertTrue(replies.drop(1).all { it.getRequestProperty("Authorization") == null })
+    }
+
+    @Test fun uploadMetadataStillRejectsRepositoryRedirectsWithoutFollowingThem() {
+        val replies = mutableListOf<Reply>()
+        val client = GitHubCloudClient("sample-token").apply {
+            connectionFactory = { url -> Reply(url, 301, byteArrayOf(), headers =
+                mapOf("Location" to "https://api.github.com/repositories/42")).also { replies += it } }
+        }
+        assertThrows(CloudException::class.java) { client.previewUpload(GitHubLocation("owner/repo"), emptyMap(), null) }
+        assertEquals(1, replies.size)
+        assertEquals("GET", replies.single().requestMethod)
+    }
+
+    @Test fun uploadWriteRedirectsAreNotFollowedOrReplayed() {
+        for (suffix in listOf("/git/blobs", "/git/refs/heads/main")) {
+            val file = temporary.newFile().apply { writeText("a") }
+            val (client, replies) = emptyClient(file)
+            val location = GitHubLocation("owner/repo")
+            val files = mapOf("a.yaml" to file)
+            val preview = client.previewUpload(location, files, null)
+            val original = client.connectionFactory
+            client.connectionFactory = { url ->
+                if (url.path.endsWith(suffix)) Reply(url, 307, byteArrayOf(), headers =
+                    mapOf("Location" to "https://api.github.com/repositories/42$suffix")).also { replies += it }
+                else original(url)
+            }
+            assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+            assertEquals(1, replies.count { it.url.path.endsWith(suffix) })
+            assertFalse(replies.any { it.url.path.startsWith("/repositories/") })
+            val count = replies.size
+            assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+            assertEquals(count, replies.size)
+        }
+    }
+
     @Test fun uploadOnlyCommitsFilesAndNeverCallsWorkflowOrReleaseEndpoints() {
         val file = temporary.newFile().apply { writeText("a") }
         val (client, requests) = emptyClient(file)

@@ -2,6 +2,34 @@ package kirakira.dokidoki.data.cloud
 
 import java.util.Locale
 
+/** Upload-only, additive exclusions. Never changes the built-in rules used by downloads. */
+internal class UploadBlacklist private constructor(private val patterns: List<Regex>) {
+    fun excludes(relativePath: String, directory: Boolean = false): Boolean {
+        val path = SafePackage.safeRelativePath(relativePath)
+        return patterns.any { it.containsMatchIn(path) || (directory && it.containsMatchIn("$path/")) }
+    }
+
+    companion object {
+        val EMPTY = UploadBlacklist(emptyList())
+
+        /** One regex per nonblank line; case-sensitive unless the expression opts in, e.g. (?i). */
+        fun compile(value: String): UploadBlacklist {
+            require(value.length <= 16_384) { "上传黑名单最多16384个字符" }
+            val patterns = value.lineSequence().mapIndexedNotNull { index, line ->
+                if (line.isBlank()) null else {
+                    require(line.length <= 1024) { "上传黑名单第 ${index + 1} 行过长（最多1024个字符）" }
+                    try { Regex(line) }
+                    catch (_: IllegalArgumentException) {
+                        throw IllegalArgumentException("上传黑名单第 ${index + 1} 行正则表达式无效")
+                    }
+                }
+            }.toList()
+            require(patterns.size <= 100) { "上传黑名单最多100条正则表达式" }
+            return UploadBlacklist(patterns)
+        }
+    }
+}
+
 /** Source/configuration snapshots, not live Rime databases or deployment output. */
 object SnapshotRules {
     private val excludedDirectories = setOf(

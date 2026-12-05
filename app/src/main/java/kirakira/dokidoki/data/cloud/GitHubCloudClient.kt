@@ -43,7 +43,7 @@ class GitHubCloudClient(
         val repo = CloudChecks.repository(repository)
         val endpoint = if (latest) "latest" else "tags/" + CloudChecks.segment(CloudChecks.ref(tag))
         onProgress("读取GitHub发行资源")
-        val json = apiObject("GET", "/repos/$repo/releases/$endpoint")
+        val json = releaseMetadata("/repos/$repo/releases/$endpoint")
         val currentCommit = Regex("(?m)^Package-commit: ([0-9a-f]{40})$").find(json.optString("body"))?.groupValues?.get(1)
         val assets = json.getJSONArray("assets")
         List(assets.length()) { index ->
@@ -406,6 +406,43 @@ class GitHubCloudClient(
         val sha = JSONObject(response.text).gitSha()
         if (sha != expected.blob) throw CloudException("GitHub blob SHA不一致，已停止发布")
         return sha
+    }
+
+    /** Only Release metadata reads may follow a repository rename. Upload exchange() never redirects. */
+    private fun releaseMetadata(path: String): JSONObject {
+        var url = CloudChecks.httpsUrl(API + path)
+        val endpoint = url.path.substringAfter("/releases/")
+        val visited = hashSetOf<String>()
+        for (redirects in 0..MAX_REDIRECTS) {
+            checkCancelled()
+            if (!visited.add(url.toExternalForm())) throw CloudException("发行资源重定向循环")
+            val connection = connection(url, true, "application/vnd.github+json")
+            try {
+                connection.requestMethod = "GET"
+                val status = connection.responseCode
+                if (status in listOf(301, 302, 303, 307, 308)) {
+                    if (redirects == MAX_REDIRECTS) throw CloudException("发行资源重定向次数过多")
+                    val location = connection.getHeaderField("Location") ?: throw CloudException("发行资源重定向缺少目标")
+                    val next = CloudChecks.httpsUrl(URL(url, location).toExternalForm())
+                    val repositoryPath = next.path.substringBefore("/releases/", "")
+                    val repositoryTarget = if (repositoryPath.startsWith("/repos/")) {
+                        try { CloudChecks.repository(repositoryPath.removePrefix("/repos/")); true }
+                        catch (_: IllegalArgumentException) { false }
+                    } else Regex("/repositories/[1-9][0-9]*").matches(repositoryPath)
+                    if (!CloudChecks.isApi(next) || next.query != null || !repositoryTarget ||
+                        next.path.substringAfter("/releases/", "") != endpoint) {
+                        throw CloudException("发行资源重定向目标不安全，已停止；未转发凭据")
+                    }
+                    url = next
+                    continue
+                }
+                if (status != 200) throw httpFailure(connection, readBounded(connection.errorStream, MAX_ERROR_BYTES), true)
+                return JSONObject(readBounded(connection.inputStream, MAX_JSON_BYTES))
+            } finally {
+                connection.disconnect()
+            }
+        }
+        throw CloudException("发行资源重定向次数过多")
     }
 
     private fun apiObject(method: String, path: String, body: JSONObject? = null): JSONObject =

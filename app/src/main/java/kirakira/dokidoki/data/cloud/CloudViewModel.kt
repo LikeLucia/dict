@@ -217,8 +217,11 @@ class CloudViewModel(context: Context) : ViewModel() {
 
     fun saveProfile(profile: CloudProfile) {
         if (!_state.value.configurationReady || _state.value.busy) return
+        try { UploadBlacklist.compile(profile.uploadBlacklist) }
+        catch (error: IllegalArgumentException) { _state.update { it.copy(error = error.message) }; return }
         dismissUpload()
-        changeProfile { it.copy(repository = profile.repository, branch = profile.branch, directory = profile.directory) }
+        changeProfile { it.copy(repository = profile.repository, branch = profile.branch,
+            directory = profile.directory, uploadBlacklist = profile.uploadBlacklist) }
     }
 
     fun addDownloadTask(): String? {
@@ -305,7 +308,8 @@ class CloudViewModel(context: Context) : ViewModel() {
         dismissUpload()
         val profile = _state.value.profile
         if (profile.sourceTree.isEmpty()) throw CloudException("请先选择本地文件夹")
-        val files = directories.snapshot(Uri.parse(profile.sourceTree), stage(), ::check)
+        val blacklist = UploadBlacklist.compile(profile.uploadBlacklist)
+        val files = directories.snapshot(Uri.parse(profile.sourceTree), stage(), ::check, blacklist)
         val connection = client()
         val last = profile.lastCommit.takeIf { profile.lastTarget == profile.targetKey() && it.isNotEmpty() }
         val preview = connection.previewUpload(profile.location(), files, last)
@@ -318,12 +322,13 @@ class CloudViewModel(context: Context) : ViewModel() {
     fun confirmUpload(allowConflicts: Boolean) = launchOperation("上传中", cancellable = false) {
         val profile = uploadProfile ?: throw CloudException("请重新点击上传")
         val preview = _state.value.upload ?: throw CloudException("请重新点击上传")
-        if (profile.targetKey() != _state.value.profile.targetKey()) throw CloudException("上传目标已变化，请重新操作")
+        if (profile.targetKey() != _state.value.profile.targetKey() ||
+            profile.uploadBlacklist != _state.value.profile.uploadBlacklist) throw CloudException("上传目标或黑名单已变化，请重新操作")
         if (preview.conflicts.isNotEmpty() && !allowConflicts) throw CloudException("请确认覆盖差异")
         val connection = uploadClient ?: throw CloudException("上传检查已失效")
         val files = uploadFiles
         dismissUpload() // Consume the plan even when a later verification/write fails.
-        directories.verifySnapshot(Uri.parse(profile.sourceTree), files, ::check)
+        directories.verifySnapshot(Uri.parse(profile.sourceTree), files, ::check, UploadBlacklist.compile(profile.uploadBlacklist))
         val result = connection.upload(profile.location(), files, preview)
         changeProfile(schedule = false) { latest ->
             if (latest.targetKey() == profile.targetKey()) latest.copy(lastTarget = profile.targetKey(), lastCommit = result.commit)
@@ -391,12 +396,13 @@ class CloudViewModel(context: Context) : ViewModel() {
                     else {
                         check()
                         taskProgress(task.id) { it.copy(phase = DownloadPhase.WRITING, message = "直接覆盖写入，不备份、不回滚") }
-                        val result = downloadStore.overwrite(Uri.parse(target), downloaded, ::check) { report ->
+                        downloadStore.overwrite(Uri.parse(target), downloaded, ::check) { report ->
                             taskProgress(task.id) { it.copy(completedPaths = report.completedPaths,
                                 possiblyIncompletePaths = report.possiblyIncompletePaths, skippedPaths = report.skippedPaths,
                                 createdDirectories = report.createdDirectories, notStartedPaths = report.notStartedPaths) }
                         }
-                        taskProgress(task.id) { it.copy(message = "已验证写入 ${result.completedPaths.size} 项 · 保护跳过 ${result.skippedPaths.size} 项；未保留备份") }
+                        // Keep write evidence and COMPLETE phase; reset only transient transfer display state.
+                        taskProgress(task.id) { it.copy(downloadedBytes = 0, totalBytes = null, message = "") }
                         true
                     }
                 } catch (error: Exception) {
@@ -409,8 +415,6 @@ class CloudViewModel(context: Context) : ViewModel() {
                     throw error
                 }
             }
-            if (tasks.all { _state.value.downloadProgress[it.id]?.phase == DownloadPhase.COMPLETE })
-                notice("已完成 ${tasks.size} 个任务；同名文件已直接覆盖，未保留备份")
         }
 
     /** Returns false only for a single Release-page task waiting for explicit attachment selection. */

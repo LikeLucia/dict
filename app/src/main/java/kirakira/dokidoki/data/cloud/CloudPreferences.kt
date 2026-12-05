@@ -26,6 +26,7 @@ data class CloudProfile(
     val fileName: String = "",
     val lastTarget: String = "",
     val lastCommit: String = "",
+    val uploadBlacklist: String = "",
 ) {
     fun location() = GitHubLocation(repository.trim(), branch.trim(), directory.trim())
     fun targetKey() = listOf(repository.trim().lowercase(java.util.Locale.ROOT), branch.trim(), directory.trim(), sourceTree).joinToString("\n")
@@ -57,7 +58,7 @@ internal class CloudPreferences(context: Context) {
         val profile = CloudProfile(
             repository = json.optString("repository"), branch = json.optString("branch"),
             directory = json.optString("directory", "scheme"), sourceTree = json.optString("sourceTree"),
-            targetTree = json.optString("targetTree"),
+            targetTree = json.optString("targetTree"), uploadBlacklist = json.optString("uploadBlacklist"),
             downloadUrl = download.url, legacyDownload = download.legacy, fileName = download.fileName,
             downloadTasks = DownloadTasks.read(json, download.url, download.fileName),
             lastTarget = json.optString("lastTarget"), lastCommit = json.optString("lastCommit"),
@@ -87,6 +88,7 @@ internal class CloudPreferences(context: Context) {
         val json = JSONObject().apply {
             put("repository", profile.repository); put("branch", profile.branch); put("directory", profile.directory)
             put("sourceTree", profile.sourceTree); put("targetTree", profile.targetTree)
+            put("uploadBlacklist", profile.uploadBlacklist)
             put("downloadUrl", profile.downloadUrl); put("fileName", profile.fileName)
             put("legacyDownload", profile.legacyDownload)
             put("downloadTasks", DownloadTasks.json(profile.downloadTasks))

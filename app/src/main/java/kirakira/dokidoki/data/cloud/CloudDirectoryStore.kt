@@ -50,7 +50,8 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         return result
     }
 
-    private fun inventory(tree: Uri, sourcesOnly: Boolean, check: () -> Unit): Map<String, Document> {
+    private fun inventory(tree: Uri, sourcesOnly: Boolean, check: () -> Unit,
+        blacklist: UploadBlacklist = UploadBlacklist.EMPTY): Map<String, Document> {
         val result = linkedMapOf<String, Document>()
         val visited = hashSetOf(DocumentsContract.getDocumentId(root(tree)))
         fun walk(parent: Uri, prefix: String) {
@@ -58,7 +59,8 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
             for ((name, doc) in children(tree, parent)) {
                 check()
                 val path = SafePackage.safeRelativePath(prefix + name)
-                if (sourcesOnly && !SnapshotRules.accepts(if (doc.directory) "$path/_" else path)) continue
+                if (sourcesOnly && (!SnapshotRules.accepts(if (doc.directory) "$path/_" else path) ||
+                        blacklist.excludes(path, doc.directory))) continue
                 if (result.size >= CloudChecks.MAX_FILES) throw CloudException("目录最多10000个条目，请缩小方案范围")
                 if (!visited.add(DocumentsContract.getDocumentId(doc.uri))) throw CloudException("目录包含重复引用或循环")
                 result[path] = doc
@@ -91,8 +93,9 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
             transfer(it, null, CloudChecks.MAX_DOWNLOAD_BYTES, check)
         }
 
-    fun snapshot(tree: Uri, stage: File, check: () -> Unit): Map<String, File> {
-        val documents = inventory(tree, true, check).filterValues { !it.directory }
+    fun snapshot(tree: Uri, stage: File, check: () -> Unit,
+        blacklist: UploadBlacklist = UploadBlacklist.EMPTY): Map<String, File> {
+        val documents = inventory(tree, true, check, blacklist).filterValues { !it.directory }
         val files = linkedMapOf<String, File>()
         var total = 0L
         for ((path, doc) in documents) {
@@ -108,12 +111,13 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
             files[path] = file
         }
         if (files.isEmpty()) throw CloudException("目录没有可同步的方案源文件；请核对授权和排除规则")
-        verifySnapshot(tree, files, check)
+        verifySnapshot(tree, files, check, blacklist)
         return files
     }
 
-    fun verifySnapshot(tree: Uri, expected: Map<String, File>, check: () -> Unit) {
-        val now = inventory(tree, true, check).filterValues { !it.directory }
+    fun verifySnapshot(tree: Uri, expected: Map<String, File>, check: () -> Unit,
+        blacklist: UploadBlacklist = UploadBlacklist.EMPTY) {
+        val now = inventory(tree, true, check, blacklist).filterValues { !it.directory }
         if (now.keys != expected.keys) throw CloudException("方案目录在扫描后变化，请重新预览")
         for ((path, doc) in now) {
             val original = stamp(doc.uri, check)

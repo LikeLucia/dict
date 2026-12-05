@@ -69,13 +69,46 @@ class CloudAndroidTest {
     }
 
     @Test fun realKeystoreAndAtomicFilePreserveTaskFieldsWithoutPlaintextToken() {
-        val profile = CloudProfile(repository = "owner/repo", downloadTasks = listOf(
+        val profile = CloudProfile(repository = "owner/repo", uploadBlacklist = "(?i)\\.gram$\n^private/", downloadTasks = listOf(
             DownloadTask("encrypted", "测试任务", "https://example.com/a?signature=sample", "mine.yaml")))
         CloudPreferences(context).save(profile, token)
         val json = JSONObject(file.readText())
         assertFalse(file.readText().contains(token)); assertTrue(json.getString("iv").isNotBlank())
         assertTrue(json.getString("token").isNotBlank()); assertEquals(profile, saved().profile)
         assertEquals(token, saved().token); assertNull(saved().error)
+    }
+
+    @Test fun uploadBlacklistValidationAndPersistenceDoNotAffectEitherTokenOrDownloadTasks() {
+        val before = CloudProfile(repository = "owner/repo", uploadBlacklist = "\\.gram$", downloadTasks = listOf(
+            DownloadTask("kept-download", url = "https://example.com/kept.yaml")))
+        CloudPreferences(context).save(before, token, "sample-download-only")
+        val vm = model()
+        main { vm.saveProfile(vm.state.value.profile.copy(uploadBlacklist = "valid\n[")); vm.flushConfigurationNow() }
+        assertTrue(vm.state.value.error.orEmpty().contains("第 2 行"))
+        assertEquals(before, vm.state.value.profile)
+        assertEquals(before, saved().profile)
+        val rules = "(?i)\\.gram$\n^private/"
+        main { vm.dismissError(); vm.saveProfile(vm.state.value.profile.copy(uploadBlacklist = rules)); vm.flushConfigurationNow() }
+        await("blacklist saved with both encrypted tokens") {
+            !vm.state.value.saving && runCatching { saved().let {
+                it.profile.uploadBlacklist == rules && it.token == token && it.downloadToken == "sample-download-only"
+            } }.getOrDefault(false)
+        }
+        val reloaded = model()
+        assertEquals(rules, reloaded.state.value.profile.uploadBlacklist)
+        assertEquals(before.downloadTasks, reloaded.state.value.profile.downloadTasks)
+        main { reloaded.saveProfile(reloaded.state.value.profile.copy(uploadBlacklist = "")); reloaded.flushConfigurationNow() }
+        await("blacklist explicitly cleared") { !reloaded.state.value.saving && saved().profile.uploadBlacklist.isEmpty() }
+    }
+
+    @Test fun restoredInvalidUploadBlacklistStopsBeforeScanningOrNetworking() {
+        CloudPreferences(context).save(CloudProfile(sourceTree = "content://invalid-test-provider/tree/source", uploadBlacklist = "["), token)
+        val vm = model()
+        main { vm.prepareUpload() }
+        await("invalid persisted blacklist rejected") { !vm.state.value.busy && vm.state.value.error != null }
+        assertTrue(vm.state.value.error.orEmpty().contains("第 1 行"))
+        assertNull(vm.state.value.upload)
+        assertEquals("[", saved().profile.uploadBlacklist)
     }
 
     @Test fun unreadableCredentialsArePreservedUntilExplicitReplacement() {
@@ -270,6 +303,7 @@ class CloudAndroidTest {
         file.writeText(legacy.toString())
         val vm = model()
         assertEquals(token, vm.tokenInputValue()); assertEquals("", vm.downloadTokenInputValue())
+        assertEquals("", vm.state.value.profile.uploadBlacklist)
         assertTrue(vm.state.value.tokenSaved); assertFalse(vm.state.value.downloadTokenSaved)
         main { vm.updateDownloadToken("sample-new-download"); vm.flushConfigurationNow() }
         await("legacy upload plus explicit download") {
@@ -419,6 +453,7 @@ class CloudAndroidTest {
                 assertNotNull(show(By.text("解压路径")))
                 assertNotNull(show(By.text("GitHub Token")))
                 assertFalse(device.hasObject(By.text("下载 GitHub Token")))
+                assertFalse(device.hasObject(By.text("Token")))
                 assertButtonDisabled("批量下载（0）")
                 show(By.desc("新增任务")).click()
                 assertFalse(device.hasObject(By.text("编辑下载任务")))
@@ -489,6 +524,13 @@ class CloudAndroidTest {
                 assertNotNull(show(By.text("Sync")))
                 assertNotNull(show(By.text("GitHub Token")))
                 assertFalse(device.hasObject(By.text("上传 GitHub Token")))
+                assertFalse(device.hasObject(By.text("Token")))
+                assertFalse(device.hasObject(By.text("请在上方填写有写权限的 Token")))
+                assertFalse(device.hasObject(By.text("选择本地文件夹")))
+                val folderIcon = show(By.desc("选择本地文件夹"))
+                assertTrue(folderIcon.visibleBounds.centerX() > device.displayWidth * 3 / 4)
+                assertTrue(folderIcon.visibleBounds.top < device.displayHeight / 4)
+                assertNotNull(show(By.desc("上传黑名单")))
                 assertNotNull(show(By.text("仓库（owner/repo）")))
                 assertEquals("Download token must never populate upload", "", fieldText("上传 Token输入"))
                 val replacement = "sample-independent-upload-token"
@@ -587,10 +629,40 @@ class CloudAndroidTest {
                 main { fixture.value = fixture.value.copy(downloadProgress = mapOf(task.id to DownloadTaskProgress(
                     phase = DownloadPhase.DOWNLOADING, downloadedBytes = 2_097_152, totalBytes = null))) }
                 assertNotNull(device.wait(Until.findObject(By.text("2.00 MiB / 总大小未知")), 5_000))
-                main { fixture.value = fixture.value.copy(busy = false, downloadProgress = mapOf(task.id to DownloadTaskProgress(
-                    phase = DownloadPhase.COMPLETE, downloadedBytes = 4_194_304, totalBytes = 4_194_304))) }
-                assertNotNull(device.wait(Until.findObject(By.text("已完成")), 5_000))
+                val summary = "已验证写入 1 项 · 保护跳过 0 项；未保留备份"
+                main { fixture.value = fixture.value.copy(busy = false, packagePaths = listOf("result.yaml"),
+                    downloadProgress = mapOf(task.id to DownloadTaskProgress(phase = DownloadPhase.COMPLETE,
+                        downloadedBytes = 4_194_304, totalBytes = 4_194_304, message = summary,
+                        completedPaths = listOf("result.yaml")))) }
                 assertTrue(device.wait(Until.gone(By.desc("下载进度:${task.id}")), 5_000))
+                assertFalse(device.hasObject(By.text("已完成")))
+                assertFalse(device.hasObject(By.text("4.00 MiB / 4.00 MiB")))
+                assertFalse(device.hasObject(By.text("2.00 MiB / 总大小未知")))
+                assertFalse(device.hasObject(By.text(summary)))
+                device.findObject(By.desc("展开任务:${task.id}")).click(); device.waitForIdle()
+                repeat(3) {
+                    device.swipe(device.displayWidth / 2, device.displayHeight * 8 / 10,
+                        device.displayWidth / 2, device.displayHeight * 3 / 10, 20)
+                    device.waitForIdle()
+                }
+                assertFalse(device.hasObject(By.text("已验证写入（1）")))
+                assertFalse(device.hasObject(By.text("本次下载文件（1）")))
+                assertFalse(device.hasObject(By.text("导出ZIP")))
+                for (phase in listOf(DownloadPhase.FAILED, DownloadPhase.CANCELLED)) {
+                    main { fixture.value = fixture.value.copy(downloadProgress = mapOf(task.id to DownloadTaskProgress(
+                        phase = phase, message = "请核对结果；未自动重试或回滚", completedPaths = listOf("result.yaml"),
+                        possiblyIncompletePaths = listOf("partial.yaml")))) }
+                    repeat(5) {
+                        if (!device.hasObject(By.text("可能未完整写入（1）"))) {
+                            device.swipe(device.displayWidth / 2, device.displayHeight * 8 / 10,
+                                device.displayWidth / 2, device.displayHeight * 3 / 10, 20)
+                            device.waitForIdle()
+                        }
+                    }
+                    assertNotNull(device.wait(Until.findObject(By.text("可能未完整写入（1）")), 5_000))
+                    assertNotNull(device.findObject(By.text("已验证写入（1）")))
+                    assertNotNull(device.findObject(By.text("partial.yaml")))
+                }
             } catch (error: Throwable) {
                 runCatching { captureScreen(device, "cloud-failure.png") }; throw error
             }

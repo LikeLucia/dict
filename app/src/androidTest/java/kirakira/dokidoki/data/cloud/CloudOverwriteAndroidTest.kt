@@ -140,12 +140,14 @@ class CloudOverwriteAndroidTest {
             for (name in listOf("a", "b", "c")) {
                 assertEquals("new-$name", File(documents, "$name.yaml").readText())
                 val progress = vm.state.value.downloadProgress.getValue(name)
-                assertEquals(5L, progress.downloadedBytes); assertEquals(5L, progress.totalBytes)
+                assertEquals(0L, progress.downloadedBytes); assertNull(progress.totalBytes)
+                assertEquals("", progress.message)
                 assertEquals(listOf("$name.yaml"), progress.completedPaths)
                 assertEquals(tree.toString(), progress.targetTree)
                 assertTrue(progress.possiblyIncompletePaths.isEmpty())
             }
             assertEquals(0, provider.deleteCalls)
+            assertNull(vm.state.value.notice)
         }
     }
 
@@ -200,6 +202,47 @@ class CloudOverwriteAndroidTest {
             assertTrue(provider.openedForWrite.isEmpty())
             assertTrue(vm.state.value.error.orEmpty().contains("具体附件"))
         }
+    }
+
+    @Test fun uploadBlacklistSkipsFilesBeforeReadingAndUsesTheSameRulesForVerification() {
+        File(documents, "default.custom.yaml").writeText("patch: {}")
+        File(documents, "wanxiang.gram").writeText("excluded model")
+        File(documents, "user.yaml").writeText("built-in exclusion")
+        File(documents, "private").apply { mkdir(); resolve("secret.yaml").writeText("excluded subtree") }
+        File(documents, "userdb").apply { mkdir(); resolve("my.userdb.txt").writeText("portable dictionary") }
+        File(documents, ".github").apply { mkdir(); resolve("workflow.yaml").writeText("built-in exclusion") }
+        val rules = UploadBlacklist.compile("(?i)\\.gram$\n^private/")
+        val store = CloudDirectoryStore(resolver)
+        val stage = File(fixture, "upload-snapshot").apply { check(mkdir()) }
+        val files = store.snapshot(tree, stage, {}, rules)
+        assertEquals(setOf("default.custom.yaml", "userdb/my.userdb.txt"), files.keys)
+        assertEquals("patch: {}", files.getValue("default.custom.yaml").readText())
+        assertTrue(provider.openedForRead.all { it in files.keys })
+        assertFalse(stage.resolve("wanxiang.gram").exists())
+        assertFalse(stage.resolve("private").exists())
+        File(documents, "wanxiang.gram").writeText("excluded file changed")
+        File(documents, "private/new.yaml").writeText("excluded new file")
+        store.verifySnapshot(tree, files, {}, rules)
+        File(documents, "default.custom.yaml").writeText("included file changed")
+        assertThrows(CloudException::class.java) { store.verifySnapshot(tree, files, {}, rules) }
+        assertTrue(provider.openedForWrite.isEmpty())
+        assertEquals(0, provider.deleteCalls)
+    }
+
+    @Test fun allExcludedUploadIsAnErrorAndEmptyBlacklistKeepsDefaultSources() {
+        File(documents, "keep.gram").writeText("small source model")
+        File(documents, "user.yaml").writeText("protected local state")
+        val store = CloudDirectoryStore(resolver)
+        val blocked = File(fixture, "blocked-snapshot").apply { check(mkdir()) }
+        assertThrows(CloudException::class.java) { store.snapshot(tree, blocked, {}, UploadBlacklist.compile(".*")) }
+        assertTrue(provider.openedForRead.isEmpty())
+        assertTrue(blocked.listFiles()!!.isEmpty())
+        val normal = File(fixture, "normal-snapshot").apply { check(mkdir()) }
+        val files = store.snapshot(tree, normal, {})
+        assertEquals(setOf("keep.gram"), files.keys)
+        assertEquals("small source model", files.getValue("keep.gram").readText())
+        assertTrue(provider.openedForWrite.isEmpty())
+        assertEquals(0, provider.deleteCalls)
     }
 
     @Test fun fixtureExercisesRealAndroidStreamsIncludingTruncationBeforeAnOpenFailure() {
@@ -297,6 +340,7 @@ class CloudOverwriteAndroidTest {
         var failAfterTruncate: String? = null
         var afterOpen: (() -> Unit)? = null
         val openedForWrite = mutableListOf<String>()
+        val openedForRead = mutableListOf<String>()
         var deleteCalls = 0
         override fun onCreate() = true
 
@@ -342,7 +386,7 @@ class CloudOverwriteAndroidTest {
                     throw FileNotFoundException("injected failure after truncate, before returning stream")
                 }
                 afterOpen?.invoke()
-            }
+            } else openedForRead += file.relativeTo(root).invariantSeparatorsPath
             return descriptor
         }
 
