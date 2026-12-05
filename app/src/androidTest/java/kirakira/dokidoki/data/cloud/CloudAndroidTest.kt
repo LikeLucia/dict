@@ -367,7 +367,7 @@ class CloudAndroidTest {
         fun click(text: String) { show(By.text(text)).click(); device.waitForIdle() }
         fun field(description: String, value: String) { show(By.desc(description)).text = value }
         fun assertMaskedToken(description: String, expected: String) {
-            val actual = show(By.desc(description)).text
+            val actual = show(By.desc(description)).text.orEmpty()
             assertTrue("Saved token must populate a nonempty masked field", actual.isNotEmpty())
             assertNotEquals(expected, actual)
         }
@@ -444,7 +444,7 @@ class CloudAndroidTest {
                 assertFalse(file.readText().contains(token))
                 click("上传")
                 assertNotNull(show(By.text("仓库（owner/repo）")))
-                assertEquals("Download token must never populate upload", "", show(By.desc("上传 Token输入")).text)
+                assertEquals("Download token must never populate upload", "", show(By.desc("上传 Token输入")).text.orEmpty())
                 val replacement = "sample-independent-upload-token"
                 field("上传 Token输入", replacement)
                 await("independent encrypted upload token save") {
@@ -475,7 +475,7 @@ class CloudAndroidTest {
                     }.getOrDefault(false)
                 }
                 click("上传")
-                assertEquals("", show(By.desc("上传 Token输入")).text)
+                assertEquals("", show(By.desc("上传 Token输入")).text.orEmpty())
                 field("上传 Token输入", replacement)
                 await("two credentials persisted before recreation") {
                     !models.single().state.value.saving && runCatching {

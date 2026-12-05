@@ -78,7 +78,7 @@ class CloudOverwriteAndroidTest {
             "build/test.prism.bin" to source("compiled-source.bin", "untrusted deployment output"),
         )
         val events = mutableListOf<CloudDirectoryStore.OverwriteResult>()
-        val result = CloudDirectoryStore(resolver).overwrite(tree, files, {}, events::add)
+        val result = CloudDirectoryStore(resolver).overwrite(tree, files, {}, { events += it })
         assertEquals(setOf("default.custom.yaml", "scheme/new.yaml"), result.completedPaths.toSet())
         assertEquals(setOf("user.yaml", "build/test.prism.bin"), result.skippedPaths.toSet())
         assertTrue(result.possiblyIncompletePaths.isEmpty())
