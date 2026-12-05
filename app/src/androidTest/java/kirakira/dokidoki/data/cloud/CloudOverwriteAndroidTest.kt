@@ -107,6 +107,22 @@ class CloudOverwriteAndroidTest {
         DownloadTask(name, url = "https://github.com/owner/repo/releases/download/v1/$name.yaml")
     }
 
+    @Test fun emptyDownloadTokenNeverBorrowsTheSavedUploadCredential() {
+        withDownloadModel(listOf(batchTasks().first())) { vm, connections ->
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                vm.updateDownloadToken(""); vm.downloadTask("a")
+            }
+            waitFor("anonymous download completed") { !vm.state.value.busy }
+            assertNull(vm.state.value.error)
+            assertEquals(DownloadPhase.COMPLETE, vm.state.value.downloadProgress.getValue("a").phase)
+            assertTrue(connections.isNotEmpty())
+            assertTrue(connections.all { it.getRequestProperty("Authorization") == null })
+            assertEquals("sample-upload-never-for-download", vm.tokenInputValue())
+            assertEquals("", vm.downloadTokenInputValue())
+            assertEquals("new-a", File(documents, "a.yaml").readText())
+        }
+    }
+
     @Test fun actualBatchUsesOnlyDownloadTokenAndSavedOrderNotCheckboxOrder() {
         withDownloadModel(batchTasks()) { vm, connections ->
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -211,6 +227,7 @@ class CloudOverwriteAndroidTest {
         assertEquals(setOf("default.custom.yaml", "scheme/new.yaml"), result.completedPaths.toSet())
         assertEquals(setOf("user.yaml", "build/test.prism.bin"), result.skippedPaths.toSet())
         assertTrue(result.possiblyIncompletePaths.isEmpty())
+        assertEquals(listOf("scheme"), result.createdDirectories)
         assertEquals("new custom", File(documents, "default.custom.yaml").readText())
         assertEquals("new scheme", File(documents, "scheme/new.yaml").readText())
         assertEquals("unrelated original", File(documents, "keep.yaml").readText())
