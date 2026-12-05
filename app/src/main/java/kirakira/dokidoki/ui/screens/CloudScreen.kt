@@ -192,6 +192,7 @@ fun CloudScreen(
             "${if (preview.privateRepository) "私有" else "公开"}仓库 ${state.profile.repository}\n新增 ${preview.added.size} · 修改 ${preview.changed.size}",
             onDismissRequest = { if (!state.busy) viewModel.dismissUpload() }) {
             if (!preview.privateRepository) CloudHint("上传后所有人可见")
+            CloudHint("仅提交方案文件；提交可能触发目标仓库工作流。")
             if (preview.conflicts.isNotEmpty()) {
                 CloudPaths(preview.conflicts)
                 CloudAction(if (conflictConfirmed) "已确认覆盖差异" else "允许覆盖以上差异", !state.busy) { conflictConfirmed = !conflictConfirmed }

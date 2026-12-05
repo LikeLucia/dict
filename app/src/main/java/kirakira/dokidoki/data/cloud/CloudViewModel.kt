@@ -14,7 +14,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,7 +63,10 @@ class CloudViewModel(context: Context) : ViewModel() {
         preferences.save(value.profile, value.token)
         if (value.token.isEmpty()) preferences.clearTokenKey()
     }
-    private var autoSave: Job? = null
+    // Independent IO owner: the final drain must survive viewModelScope cancellation.
+    private val autoSave = ConfigurationAutosaver(::persistConfiguration, { error ->
+        _state.update { it.copy(error = error.message ?: "自动保存失败") }
+    })
     private var uploadProfile: CloudProfile? = null
     private var job: Job? = null
     @Volatile private var worker: Job? = null
@@ -99,23 +101,10 @@ class CloudViewModel(context: Context) : ViewModel() {
 
     private fun scheduleSave() {
         _state.update { it.copy(saving = configuration.hasPending()) }
-        autoSave?.cancel()
-        autoSave = viewModelScope.launch {
-            delay(350)
-            try { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { persistConfiguration() } }
-            catch (error: CancellationException) { throw error }
-            catch (error: Exception) { _state.update { it.copy(error = error.message ?: "自动保存失败") } }
-        }
+        autoSave.request()
     }
 
-    fun flushConfigurationNow() {
-        autoSave?.cancel()
-        autoSave = viewModelScope.launch {
-            try { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { persistConfiguration() } }
-            catch (error: CancellationException) { throw error }
-            catch (error: Exception) { _state.update { it.copy(error = error.message ?: "自动保存失败") } }
-        }
-    }
+    fun flushConfigurationNow() { autoSave.flush() }
 
     private fun changeProfile(schedule: Boolean = true, change: (CloudProfile) -> CloudProfile) {
         val next = configuration.update { it.copy(profile = change(it.profile)) }
@@ -200,7 +189,7 @@ class CloudViewModel(context: Context) : ViewModel() {
     override fun onCleared() {
         cleared = true
         job?.cancel()
-        autoSave?.cancel()
+        autoSave.close()
         // An active operation cleans after its streams close; otherwise there is no IO to race.
         if (!_state.value.busy) pruneStages()
         super.onCleared()
