@@ -137,6 +137,13 @@ class CloudAndroidTest {
     @Test fun taskUiSupportsEditingBatchDeletionAndMaskedAutomaticTokenSave() {
         val device = UiDevice.getInstance(instrumentation)
         fun click(text: String) = requireNotNull(device.wait(Until.findObject(By.text(text)), 10_000)) { "Missing UI: $text" }.click()
+        fun capture(name: String) {
+            // connectedAndroidTest may uninstall the target and remove its external-files directory.
+            require(name.matches(Regex("cloud-[a-z-]+\\.png")))
+            val path = "/data/local/tmp/$name"
+            device.executeShellCommand("screencap -p $path")
+            assertTrue("Missing screenshot $name", device.executeShellCommand("test -s $path && echo READY").contains("READY"))
+        }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { models += ViewModelProvider(it)[CloudViewModel::class.java] }; click("云端")
             assertNotNull(device.wait(Until.findObject(By.text("下载任务")), 10_000))
@@ -147,7 +154,7 @@ class CloudAndroidTest {
             device.findObjects(By.clazz("android.widget.EditText"))[0].text = "界面持久化任务"
             device.findObjects(By.clazz("android.widget.EditText"))[1].text = "https://example.com/ui.yaml"
             device.findObjects(By.clazz("android.widget.EditText"))[2].text = "ui.yaml"
-            device.takeScreenshot(File(context.getExternalFilesDir(null), "cloud-editor.png"))
+            capture("cloud-editor.png")
             device.pressBack(); if (!device.wait(Until.gone(By.text("编辑下载任务")), 1_000)) device.pressBack()
             assertTrue(device.wait(Until.gone(By.text("编辑下载任务")), 5_000))
             assertNotNull(device.wait(Until.findObject(By.text("界面持久化任务")), 5_000)); click("批量添加")
@@ -157,7 +164,7 @@ class CloudAndroidTest {
             await("deduplicated batch") { runCatching { saved().profile.downloadTasks.size == 3 }.getOrDefault(false) }
             device.findObjects(By.desc("删除任务")).last().click(); click("删除")
             await("single deletion") { runCatching { saved().profile.downloadTasks.size == 2 }.getOrDefault(false) }
-            device.takeScreenshot(File(context.getExternalFilesDir(null), "cloud-downloads.png")); click("连接")
+            capture("cloud-downloads.png"); click("连接")
             assertNotNull(device.wait(Until.findObject(By.text("GitHub连接")), 5_000))
             assertFalse(device.hasObject(By.textContains("验证Token"))); assertFalse(device.hasObject(By.textContains("清除Token")))
             assertFalse(device.hasObject(By.text("加密保存Token")))
@@ -165,7 +172,7 @@ class CloudAndroidTest {
             await("encrypted automatic save") { runCatching { saved().token == token }.getOrDefault(false) }
             assertNotEquals(token, device.findObject(By.clazz("android.widget.EditText")).text)
             device.executeShellCommand("cmd uimode night yes"); device.waitForIdle()
-            device.takeScreenshot(File(context.getExternalFilesDir(null), "cloud-connection-dark.png"))
+            capture("cloud-connection-dark.png")
             scenario.recreate(); assertEquals(2, saved().profile.downloadTasks.size)
             assertEquals("界面持久化任务", saved().profile.downloadTasks.first().name); assertEquals(token, saved().token)
         }
