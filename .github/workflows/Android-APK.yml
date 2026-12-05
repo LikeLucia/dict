@@ -1,4 +1,4 @@
-# master 构建签名 Release；云端功能分支构建独立包名的 Debug 预览，仅上传 artifact。
+# master 和云端功能分支均构建签名 Release；云端预览保留独立包名，仅上传 artifact。
 #
 # 版本号规则：
 #   推送 master：只构建，versionName 不变，versionCode +1，产物上传 workflow artifact
@@ -89,7 +89,7 @@ jobs:
             PREVIEW=true
             PUBLISH=false
             DRAFT=false
-            echo "preview branch: isolated debug APK, no release and no version write-back"
+            echo "preview branch: isolated signed Release APK, no publication and no version write-back"
           fi
           echo "preview=$PREVIEW" >> "$GITHUB_OUTPUT"
           KEY_ALIAS="${INPUT_KEY_ALIAS:-ksm}"
@@ -191,29 +191,29 @@ jobs:
         if: ${{ steps.mode.outputs.preview == 'true' }}
         run: python3 scripts/validate_scheme_release.py
 
-      - name: Test and build cloud preview APK
+      - name: Test cloud preview Release variant
         if: ${{ steps.mode.outputs.preview == 'true' }}
         shell: bash
         env:
           CLOUD_PREVIEW_BUILD: "true"
           RELEASE_VERSION_NAME: ${{ steps.version.outputs.name }}
           RELEASE_VERSION_CODE: ${{ steps.version.outputs.code }}
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+        run: ./gradlew :app:testReleaseUnitTest --no-daemon
 
       - name: Upload preview test reports
         if: ${{ always() && steps.mode.outputs.preview == 'true' }}
         uses: actions/upload-artifact@v6
         with:
-          name: cloud-preview-test-reports-${{ github.run_id }}
+          name: cloud-preview-release-test-reports-${{ github.run_id }}
           path: |
             app/build/reports/tests/
             app/build/test-results/
           if-no-files-found: warn
 
       - name: Build and sign release APK
-        if: ${{ steps.mode.outputs.preview != 'true' }}
         shell: bash
         env:
+          CLOUD_PREVIEW_BUILD: ${{ steps.mode.outputs.preview }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           DICT_STORE_PASS: ${{ secrets.DICT_STORE_PASS }}
           DICT_KEY_PASS: ${{ secrets.DICT_KEY_PASS }}
@@ -250,8 +250,18 @@ jobs:
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
-          if [ "$PREVIEW" = "true" ]; then APK="app/build/outputs/apk/debug/app-debug.apk"; fi
           test -f "$APK"
+          aapt2 dump badging "$APK" > "$RUNNER_TEMP/apk-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/apk-badging.txt"; then
+            echo "::error::Release artifact must not be debuggable."
+            exit 1
+          fi
+          if [ "$PREVIEW" = "true" ]; then
+            grep -q "^package: name='kirakira.dokidoki.cloudpreview'" "$RUNNER_TEMP/apk-badging.txt" || {
+              echo "::error::Cloud Release preview must retain its isolated package name."
+              exit 1
+            }
+          fi
 
           mkdir -p dist
           cp "$APK" "dist/kirakira-${VERSION_NAME}.apk"
@@ -273,7 +283,7 @@ jobs:
         if: ${{ steps.mode.outputs.publish != 'true' }}
         uses: actions/upload-artifact@v6
         with:
-          name: kirakira-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}
+          name: kirakira-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}-release
           path: |
             dist/kirakira-*.apk
             dist/SHA256SUMS.txt

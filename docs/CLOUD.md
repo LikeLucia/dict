@@ -8,7 +8,7 @@
 
 - 原离线导入、拼音／辅助码加工、报告和导出仍走原有流程；本页不会自动将方案 YAML 当词库加工。
 - 所有联网和写入均由用户主动操作，不监听本地文件，不自动后台上传，不自动删除远端或部署输入法。
-- 预览包名为 `kirakira.dokidoki.cloudpreview`，可与正式版共存；数据和目录授权分别独立。预览 APK 通过分支 Actions artifact 提供，不上传 App Release。
+- 预览包名为 `kirakira.dokidoki.cloudpreview`，可与正式版共存；数据和目录授权分别独立。预览 APK 使用 Release 构建类型及仓库正式签名，开启代码压缩和资源裁剪，通过分支 Actions artifact 提供，不上传 App Release。此前 Debug 预览版因签名不同可能无法直接覆盖，请先导出所需数据再处理安装冲突。
 
 ## 1. GitHub Token
 
@@ -98,7 +98,7 @@ ZIP 拒绝路径穿越、绝对路径、符号链接、特殊文件、重复／�
 
 ## 验证方式与首版限制
 
-- 分支 CI 执行 JVM 单元测试、离线模板检查和 Debug APK 构建／验签，上传 APK 与测试报告 artifacts；正式版本文件不回写，App Release 发布步骤跳过。
+- 分支 CI 执行 Release 变体 JVM 单元测试、离线模板检查和签名 Release APK 构建／验签，检查 APK 不可调试且保留独立包名，上传 Release APK 与测试报告 artifacts；正式版本文件不回写，App Release 发布步骤跳过。
 - JVM 测试使用假的 HTTP 连接验证客户端协议，覆盖固定提交／内容校验、Token 重定向规则、空仓初始化、缺失分支和写入取消结果；不是向真实私有仓库上传测试。
 - 模板检查包含真实离线打包、语法检查、shell+gh stub 分支与失败停止测试，以及静态发布顺序断言；不是线上 Actions 发布、丢响应或并发事务实测。
 - SAF 实际目录提供方、Keystore、手机上五项底栏布局及真机读写／回滚仍需实际设备验收。未授权安装 App 或写入真实个人方案目录，因此没有执行这些步骤。
