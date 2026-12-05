@@ -12,11 +12,11 @@ internal class UploadBlacklist private constructor(private val patterns: List<Re
     companion object {
         val EMPTY = UploadBlacklist(emptyList())
 
-        /** One regex per nonblank line; case-sensitive unless the expression opts in, e.g. (?i). */
+        /** One regex per nonblank, non-comment line; case-sensitive unless opted in, e.g. (?i). */
         fun compile(value: String): UploadBlacklist {
             require(value.length <= 16_384) { "上传黑名单最多16384个字符" }
             val patterns = value.lineSequence().mapIndexedNotNull { index, line ->
-                if (line.isBlank()) null else {
+                if (line.isBlank() || line.trimStart().startsWith("#")) null else {
                     require(line.length <= 1024) { "上传黑名单第 ${index + 1} 行过长（最多1024个字符）" }
                     try { Regex(line) }
                     catch (_: IllegalArgumentException) {

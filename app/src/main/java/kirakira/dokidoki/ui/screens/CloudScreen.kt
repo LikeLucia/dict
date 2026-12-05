@@ -87,6 +87,7 @@ fun CloudScreen(
     var downloadToken by remember { mutableStateOf("") }
     var uploadToken by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<DownloadTask?>(null) }
+    var directoryPickerPage by remember { mutableStateOf<Boolean?>(null) }
     var conflictConfirmed by remember(state.upload) { mutableStateOf(false) }
     val enabled = (if (selectedPage == 0) state.downloadConfigurationReady else state.configurationReady) && !state.loading && !state.busy
     val targetSelected = state.profile.targetTree.isNotEmpty()
@@ -123,12 +124,12 @@ fun CloudScreen(
         bottomPadding = bottomPadding,
         topBar = {
             DictTopBar("云端", trailingAction = {
-                if (selectedPage == 0) GlassIconButton(onClick = { if (enabled) onPickDirectory(false) }, size = 44.dp) {
+                if (selectedPage == 0) GlassIconButton(onClick = { if (enabled) directoryPickerPage = false }, size = 44.dp) {
                     Icon(MiuixIcons.Symbol.MoveFile.toImageVector(weight = SymbolWeights.Medium),
-                        "选择解压路径", Modifier.size(28.dp), tint = if (enabled) DictTheme.palette.text else DictTheme.palette.text2)
-                } else GlassIconButton(onClick = { if (enabled) onPickDirectory(true) }, size = 44.dp) {
+                        "选择解压路径", Modifier.size(28.dp), tint = if (enabled) DictTheme.palette.accent else DictTheme.palette.text2)
+                } else GlassIconButton(onClick = { if (enabled) directoryPickerPage = true }, size = 44.dp) {
                     Icon(MiuixIcons.Symbol.MoveFile.toImageVector(weight = SymbolWeights.Medium),
-                        "选择本地文件夹", Modifier.size(28.dp), tint = if (enabled) DictTheme.palette.text else DictTheme.palette.text2)
+                        "选择本地文件夹", Modifier.size(28.dp), tint = if (enabled) DictTheme.palette.accent else DictTheme.palette.text2)
                 }
             }, bottomContent = {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
@@ -157,11 +158,6 @@ fun CloudScreen(
             CloudAction("重试读取配置", !state.busy, viewModel::reloadConfiguration)
         }
         if (selectedPage == 0) {
-            CloudPanel("解压路径") {
-                CloudHint(if (targetSelected) directoryLabel(state.profile.targetTree) else "尚未选择文件夹")
-                CloudHint("同名文件直接覆盖，不备份、不可恢复；运行数据除外。")
-            }
-            CloudBusyLine(state, viewModel)
             val batchEnabled = enabled && targetSelected && state.selectedDownloadIds.isNotEmpty()
             Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 24.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -213,12 +209,27 @@ fun CloudScreen(
                 CloudField("仓库目录", draft.directory, enabled) { draft = draft.copy(directory = it) }
                 CloudField("上传黑名单（正则表达式）", draft.uploadBlacklist, enabled,
                     description = "上传黑名单", singleLine = false) { draft = draft.copy(uploadBlacklist = it) }
-                CloudHint("每行一条正则，匹配相对路径（用 / 分隔）；命中不上传，不删除远端文件。")
                 blacklistError?.let { CloudHint(it) }
                 if (state.profile.sourceTree.isNotEmpty()) CloudHint("已选择本地文件夹")
                 if (dirty) CloudAction("保存上传配置", enabled && blacklistError == null) { viewModel.saveProfile(draft) }
                 TextButton("上传", enabled = enabled && !dirty && state.tokenSaved && blacklistError == null,
                     onClick = viewModel::prepareUpload, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
+    }
+    directoryPickerPage?.let { source ->
+        val path = if (source) state.profile.sourceTree else state.profile.targetTree
+        OverlayDialog(show = true, title = if (source) "上传文件夹" else "解压路径",
+            summary = if (path.isBlank()) "尚未选择文件夹" else directoryLabel(path),
+            onDismissRequest = { directoryPickerPage = null }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.fillMaxWidth()
+                    .background(if (enabled) DictTheme.palette.accent else DictTheme.palette.card2, RoundedCornerShape(12.dp))
+                    .clickable(enabled = enabled) { directoryPickerPage = null; onPickDirectory(source) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    Text("选择文件夹", color = if (enabled) DictTheme.palette.onAccent else DictTheme.palette.text2, fontSize = 14.sp)
+                }
+                TextButton("取消", onClick = { directoryPickerPage = null }, modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -252,7 +263,7 @@ fun CloudScreen(
         }
     }
     state.error?.let { message ->
-        OverlayDialog(show = true, title = "操作失败", summary = message, onDismissRequest = viewModel::dismissError) {
+        OverlayDialog(show = true, title = state.errorTitle, summary = message, onDismissRequest = viewModel::dismissError) {
             TextButton("知道了", onClick = viewModel::dismissError, modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.textButtonColorsPrimary())
         }
@@ -331,7 +342,7 @@ private fun DownloadProgress(id: String, progress: DownloadTaskProgress) {
         DownloadPhase.DOWNLOADING -> "下载中"
         DownloadPhase.EXTRACTING -> "解压中"
         DownloadPhase.WRITING -> "写入中"
-        DownloadPhase.COMPLETE -> return
+        DownloadPhase.COMPLETE -> "下载完成"
         DownloadPhase.FAILED -> "失败"
         DownloadPhase.CANCELLED -> "已取消"
         DownloadPhase.NOT_STARTED -> "未开始"

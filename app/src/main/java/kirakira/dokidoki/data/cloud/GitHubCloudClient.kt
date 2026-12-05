@@ -45,7 +45,6 @@ class GitHubCloudClient(
     fun releaseAssets(repository: String, tag: String = "latest", latest: Boolean = tag == "latest"): List<RemoteAsset> = guardedDownload {
         val repo = CloudChecks.repository(repository)
         val endpoint = if (latest) "latest" else "tags/" + CloudChecks.segment(CloudChecks.ref(tag))
-        onProgress("读取GitHub发行资源")
         val json = releaseMetadata("/repos/$repo/releases/$endpoint")
         val currentCommit = Regex("(?m)^Package-commit: ([0-9a-f]{40})$").find(json.optString("body"))?.groupValues?.get(1)
         val assets = json.getJSONArray("assets")
@@ -611,7 +610,7 @@ class GitHubCloudClient(
                         ParallelDownload.transfer(url, sendAuthorization, temporary.toFile(), length,
                             connection.getHeaderField("ETag"), expectedSha != null,
                             connect = ::downloadConnection, checkCancelled = checkCancelled,
-                            onSupported = { connection.disconnect(); onProgress("4线程分段下载") }, onBytes = report)
+                            onSupported = { workers -> connection.disconnect(); onProgress("动态分段下载（${workers}线程）") }, onBytes = report)
                     val digest = MessageDigest.getInstance("SHA-256")
                     var total = 0L
                     // Parallel workers have closed and joined. Verify the assembled file before publication.

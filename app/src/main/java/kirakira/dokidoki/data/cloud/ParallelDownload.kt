@@ -15,23 +15,33 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 /** Single-file transfer only. The caller retains the original, unread 200 response for fallback. */
 internal object ParallelDownload {
-    private const val THREADS = 4
-    private const val CHUNK_BYTES = 1024L * 1024
-    private const val MIN_BYTES = 4L * 1024 * 1024
+    internal const val MAX_WORKERS = 16
+    internal const val MIN_TRANSFER_BYTES = 4L * 1024 * 1024
+    private const val WORKER_TARGET_BYTES = 1024L * 1024
+    private const val MIN_CHUNK_BYTES = 256L * 1024
+    private const val MAX_CHUNK_BYTES = 4L * 1024 * 1024
     private const val MAX_REDIRECTS = 5
     private val contentRange = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)", RegexOption.IGNORE_CASE)
+
+    internal fun workerCountFor(size: Long): Int = if (size <= 0L) 1 else
+        (((size - 1) / WORKER_TARGET_BYTES + 1).coerceIn(1L, MAX_WORKERS.toLong())).toInt()
+
+    internal fun chunkBytesFor(remaining: Long, workers: Int): Long {
+        require(remaining > 0L && workers in 1..MAX_WORKERS)
+        val slices = workers.toLong() * 4
+        return ((remaining + slices - 1) / slices).coerceIn(MIN_CHUNK_BYTES, MAX_CHUNK_BYTES).coerceAtMost(remaining)
+    }
 
     fun transfer(
         original: URL, authorize: Boolean, destination: File, size: Long, initialEtag: String?, hasDigest: Boolean,
         connect: (URL, Boolean) -> HttpURLConnection, checkCancelled: () -> Unit,
-        onSupported: () -> Unit, onBytes: (Long) -> Unit,
+        onSupported: (Int) -> Unit, onBytes: (Long) -> Unit,
     ): Boolean {
         val etag = strongEtag(initialEtag)
-        if (size < MIN_BYTES || size > CloudChecks.MAX_DOWNLOAD_BYTES || (etag == null && !hasDigest)) return false
+        if (size < MIN_TRANSFER_BYTES || size > CloudChecks.MAX_DOWNLOAD_BYTES || (etag == null && !hasDigest)) return false
         val stopped = AtomicBoolean(false)
         val connections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
         fun checkActive() {
@@ -111,26 +121,38 @@ internal object ParallelDownload {
         } finally {
             close(probe)
         }
-        onSupported() // Release the original 200 before opening four worker connections.
+        val workerCount = workerCountFor(size)
+        onSupported(workerCount)
         checkActive()
         RandomAccessFile(destination, "rw").use { it.setLength(size) }
         val threads = CopyOnWriteArrayList<Thread>()
-        val pool = Executors.newFixedThreadPool(THREADS) { task ->
+        val pool = Executors.newFixedThreadPool(workerCount) { task ->
             Thread(task, "cloud-range-download").also { threads += it }
         }
         val completed = ExecutorCompletionService<Unit>(pool)
         val futures = mutableListOf<Future<Unit>>()
         val progressLock = Any()
-        val nextStart = AtomicLong(0L)
+        val rangeLock = Any()
+        var nextStart = 0L
+        fun claimRange(): LongRange? = synchronized(rangeLock) {
+            val remaining = size - nextStart
+            if (remaining <= 0L) null else {
+                val length = chunkBytesFor(remaining, workerCount)
+                val start = nextStart
+                val end = start + length - 1
+                nextStart = end + 1
+                start..end
+            }
+        }
         var total = 0L
         try {
-            repeat(THREADS) {
+            repeat(workerCount) {
                 futures += completed.submit(Callable {
                     while (true) {
                         checkActive()
-                        val start = nextStart.getAndAdd(CHUNK_BYTES)
-                        if (start >= size) break
-                        val end = minOf(size, start + CHUNK_BYTES) - 1
+                        val range = claimRange() ?: break
+                        val start = range.first
+                        val end = range.last
                         val connection = open(start, end)
                         try {
                             validate(connection, start, end)
@@ -163,7 +185,7 @@ internal object ParallelDownload {
                     Unit
                 })
             }
-            repeat(THREADS) {
+            repeat(workerCount) {
                 while (true) {
                     checkActive()
                     val result = completed.poll(100, TimeUnit.MILLISECONDS) ?: continue

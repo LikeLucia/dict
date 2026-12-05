@@ -140,7 +140,7 @@ class CloudOverwriteAndroidTest {
             for (name in listOf("a", "b", "c")) {
                 assertEquals("new-$name", File(documents, "$name.yaml").readText())
                 val progress = vm.state.value.downloadProgress.getValue(name)
-                assertEquals(0L, progress.downloadedBytes); assertNull(progress.totalBytes)
+                assertEquals(5L, progress.downloadedBytes); assertEquals(5L, progress.totalBytes)
                 assertEquals("", progress.message)
                 assertEquals(listOf("$name.yaml"), progress.completedPaths)
                 assertEquals(tree.toString(), progress.targetTree)
@@ -165,6 +165,7 @@ class CloudOverwriteAndroidTest {
                 val progress = vm.state.value.downloadProgress
                 assertEquals(DownloadPhase.COMPLETE, progress.getValue("a").phase)
                 assertEquals(if (cancel) DownloadPhase.CANCELLED else DownloadPhase.FAILED, progress.getValue("b").phase)
+                if (!cancel) assertEquals("下载失败", vm.state.value.errorTitle)
                 assertEquals(DownloadPhase.NOT_STARTED, progress.getValue("c").phase)
                 assertEquals(listOf("a.yaml"), progress.getValue("a").completedPaths)
                 assertEquals(listOf("b.yaml"), progress.getValue("b").possiblyIncompletePaths)

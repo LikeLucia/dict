@@ -23,7 +23,7 @@ class SnapshotRulesTest {
     }
 
     @Test fun uploadBlacklistMatchesRootRelativePathsAndKeepsRegexSemantics() {
-        val rules = UploadBlacklist.compile("(?i)\\.gram$\r\n \r\n^private/\n^dicts/用户\\.dict\\.yaml$\nsecret")
+        val rules = UploadBlacklist.compile("# 注释\n  # 带空格的注释\n(?i)\\.gram$\r\n \r\n^private/\n^dicts/用户\\.dict\\.yaml$\nsecret")
         for (path in listOf("wanxiang.gram", "dicts/WANXIANG.GRAM", "private/file.yaml", "dicts/用户.dict.yaml", "my-secret.yaml")) {
             assertTrue(path, rules.excludes(path))
         }
@@ -38,6 +38,8 @@ class SnapshotRulesTest {
         assertFalse(UploadBlacklist.compile("word ").excludes("word.yaml"))
         assertTrue(UploadBlacklist.compile("word ").excludes("word .yaml"))
         assertFalse(UploadBlacklist.compile(" \n\r\n ").excludes("any.yaml"))
+        assertFalse(UploadBlacklist.compile("# ^private/").excludes("private/file.yaml"))
+        assertTrue(UploadBlacklist.compile("\\#literal").excludes("#literal"))
         assertFalse(UploadBlacklist.EMPTY.excludes("any.yaml"))
     }
 

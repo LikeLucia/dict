@@ -36,8 +36,9 @@ class ParallelDownloadTest {
         val streams = AtomicInteger()
         val maximumStreams = AtomicInteger()
         val releasedByDisconnect = AtomicInteger()
-        private val gate = CountDownLatch(4)
-        private val blockedReaders = CountDownLatch(3)
+        val workerCount = ParallelDownload.workerCountFor(body.size.toLong())
+        private val gate = CountDownLatch(workerCount)
+        private val blockedReaders = CountDownLatch(workerCount - 1)
         private data class Response(val code: Int, val bytes: ByteArray, val headers: Map<String, String>,
             val length: Long = bytes.size.toLong(), val type: String = "application/octet-stream")
         fun range(connection: HttpURLConnection): LongRange? = connection.getRequestProperty("Range")?.let {
@@ -108,7 +109,7 @@ class ParallelDownloadTest {
                         if (!worker) return
                         if (barrier) {
                             gate.countDown()
-                            assertTrue("All four ranges must enter their streams concurrently", gate.await(5, TimeUnit.SECONDS))
+                            assertTrue("All selected workers must enter their streams concurrently", gate.await(5, TimeUnit.SECONDS))
                         }
                         if (mode == "blocked") {
                             if (range!!.first == 0L) {
@@ -151,15 +152,17 @@ class ParallelDownloadTest {
         server.assertClosed()
     }
 
-    @Test fun fourConcurrentRangesProduceExactBytesAndMonotonicAggregatedProgress() {
+    @Test fun adaptiveConcurrentRangesProduceExactBytesAndMonotonicAggregatedProgress() {
         val server = Fixture(body, barrier = true)
         val events = CopyOnWriteArrayList<Pair<Long, Long?>>()
         val target = target()
         val asset = RemoteAsset("large.gram", "https://example.com/data", body.size.toLong(), digest())
         assertArrayEquals(body, server.client(progress = { bytes, total -> events += bytes to total }).download(asset, target).readBytes())
-        assertEquals(4, server.maximumStreams.get())
-        assertEquals(6, server.requests.count { server.range(it) != null }) // Probe + five bounded chunks, four workers.
-        assertTrue(server.requests.mapNotNull { server.range(it) }.all { it.last - it.first + 1 <= 1024 * 1024 })
+        assertEquals(server.workerCount, server.maximumStreams.get())
+        val ranges = server.requests.mapNotNull { server.range(it) }.drop(1)
+        assertTrue(ranges.size > server.workerCount)
+        assertTrue(ranges.all { it.last - it.first + 1 <= 4L * 1024 * 1024 })
+        assertTrue(ranges.map { it.last - it.first + 1 }.distinct().size > 1)
         assertEquals(0L to body.size.toLong(), events.first())
         assertEquals(body.size.toLong() to body.size.toLong(), events.last())
         assertTrue(events.size > 4)
@@ -174,9 +177,17 @@ class ParallelDownloadTest {
         val server = Fixture(body, etag = null, barrier = true)
         val result = server.client().download(RemoteAsset("a", "https://example.com/data", body.size.toLong(), digest()), target())
         assertArrayEquals(body, result.readBytes())
-        assertEquals(4, server.maximumStreams.get())
+        assertEquals(server.workerCount, server.maximumStreams.get())
         assertTrue(server.requests.all { it.getRequestProperty("If-Range") == null })
         server.assertClosed()
+    }
+
+    @Test fun workerPolicyCapsAtSixteenAndAdaptsRangeSize() {
+        assertEquals(1, ParallelDownload.workerCountFor(256L * 1024))
+        assertEquals(4, ParallelDownload.workerCountFor(4L * 1024 * 1024))
+        assertEquals(16, ParallelDownload.workerCountFor(16L * 1024 * 1024))
+        assertEquals(16, ParallelDownload.workerCountFor(512L * 1024 * 1024))
+        assertTrue(ParallelDownload.chunkBytesFor(64L * 1024 * 1024, 16) > ParallelDownload.chunkBytesFor(8L * 1024 * 1024, 16))
     }
 
     @Test fun weakOrMalformedValidatorsAndMissingRangeAdvertisementStaySingleStream() {
@@ -238,7 +249,7 @@ class ParallelDownloadTest {
         val client = server.client(check = { if (cancelled.get()) throw CancellationException() },
             progress = { bytes, _ -> if (bytes > 0) cancelled.set(true) })
         assertThrows(CancellationException::class.java) { client.downloadUrl("https://example.com/data", target) }
-        assertEquals(4, server.maximumStreams.get())
+        assertEquals(server.workerCount, server.maximumStreams.get())
         assertUnpublished(target, server)
     }
 
@@ -246,7 +257,7 @@ class ParallelDownloadTest {
         val server = Fixture(body, "blocked", barrier = true)
         val target = target()
         assertThrows(CloudException::class.java) { server.client().downloadUrl("https://example.com/data", target) }
-        assertEquals(3, server.releasedByDisconnect.get())
+        assertEquals(server.workerCount - 1, server.releasedByDisconnect.get())
         assertUnpublished(target, server)
     }
 
@@ -266,7 +277,7 @@ class ParallelDownloadTest {
         val server = Fixture(body, barrier = true)
         val target = target()
         val client = server.client(check = {
-            if (server.workers.size == 4 && server.workers.all { !it.isAlive }) throw CancellationException()
+            if (server.workers.size == server.workerCount && server.workers.all { !it.isAlive }) throw CancellationException()
         })
         assertThrows(CancellationException::class.java) { client.downloadUrl("https://example.com/data", target) }
         assertUnpublished(target, server)

@@ -35,6 +35,7 @@ data class CloudUiState(
     val cancellable: Boolean = true,
     val progress: String = "",
     val error: String? = null,
+    val errorTitle: String = "操作失败",
     val tokenSaved: Boolean = false,
     val downloadTokenSaved: Boolean = false,
     val downloadConfigurationReady: Boolean = false,
@@ -136,7 +137,7 @@ class CloudViewModel(context: Context) : ViewModel() {
         if (!_state.value.configurationLoaded || _state.value.busy) return
         val next = value.trim()
         try { GitHubCloudClient(next) }
-        catch (_: IllegalArgumentException) { _state.update { it.copy(error = "下载Token格式无效", downloadConfigurationReady = false) }; return }
+        catch (_: IllegalArgumentException) { _state.update { it.copy(error = "下载Token格式无效", errorTitle = "下载失败", downloadConfigurationReady = false) }; return }
         configuration.update { it.copy(downloadToken = next) }
         _state.update { it.copy(downloadTokenSaved = next.isNotEmpty(), downloadConfigurationReady = true,
             assets = emptyList(), assetTaskId = null) }
@@ -154,9 +155,9 @@ class CloudViewModel(context: Context) : ViewModel() {
     private fun launchOperation(label: String, cancellable: Boolean = true, requiresConfiguration: Boolean = true, download: Boolean = false, action: suspend () -> Unit) {
         if (_state.value.busy) return
         if (requiresConfiguration && !(if (download) _state.value.downloadConfigurationReady else _state.value.configurationReady)) {
-            _state.update { it.copy(error = "请先完成配置读取或重新输入Token") }; return
+            _state.update { it.copy(error = "请先完成配置读取或重新输入Token", errorTitle = if (download) "下载失败" else "操作失败") }; return
         }
-        _state.update { it.copy(busy = true, cancellable = cancellable, progress = label, error = null) }
+        _state.update { it.copy(busy = true, cancellable = cancellable, progress = label, error = null, errorTitle = if (download) "下载失败" else "操作失败") }
         job = viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -168,7 +169,7 @@ class CloudViewModel(context: Context) : ViewModel() {
                 notice(if (download) "已取消下载；已写入项不会撤销，请核对卡片结果" else "已取消；上传中断时请检查远端后重新操作")
             } catch (error: Exception) {
                 val message = if (error is CloudException || error is IllegalArgumentException) error.message else null
-                _state.update { it.copy(error = message ?: "云端操作失败，请检查网络、目录授权和剩余空间") }
+                _state.update { it.copy(error = message ?: "云端操作失败，请检查网络、目录授权和剩余空间", errorTitle = if (download) "下载失败" else "操作失败") }
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { pruneStages() }
                 worker = null
@@ -213,7 +214,7 @@ class CloudViewModel(context: Context) : ViewModel() {
     }
 
     fun cancel() { if (_state.value.cancellable) job?.cancel() }
-    fun dismissError() { _state.update { it.copy(error = null) } }
+    fun dismissError() { _state.update { it.copy(error = null, errorTitle = "操作失败") } }
 
     fun saveProfile(profile: CloudProfile) {
         if (!_state.value.configurationReady || _state.value.busy) return
@@ -282,7 +283,7 @@ class CloudViewModel(context: Context) : ViewModel() {
     }
 
     fun setDirectory(uri: Uri, source: Boolean) {
-        launchOperation("保存文件夹授权", requiresConfiguration = false) {
+        launchOperation("保存文件夹授权", requiresConfiguration = false, download = !source) {
             if (!_state.value.configurationLoaded) throw CloudException("请先读取配置")
             resolver.takePersistableUriPermission(uri, if (source) Intent.FLAG_GRANT_READ_URI_PERMISSION else
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -351,7 +352,7 @@ class CloudViewModel(context: Context) : ViewModel() {
 
     private fun stagePackage(file: File, name: String, id: String) {
         val files = if (SafePackage.isZip(file)) {
-            taskProgress(id) { it.copy(phase = DownloadPhase.EXTRACTING, message = "安全解压ZIP，保留包内目录") }
+            taskProgress(id) { it.copy(phase = DownloadPhase.EXTRACTING, message = "") }
             val target = File(file.parentFile, "extracted")
             SafePackage.extractZip(file, target, ::check).associateWith { File(target, it) }
         } else {
@@ -372,7 +373,7 @@ class CloudViewModel(context: Context) : ViewModel() {
 
     fun downloadAsset(asset: RemoteAsset) {
         val id = _state.value.assetTaskId ?: return
-        if (asset !in _state.value.assets) { _state.update { it.copy(error = "附件列表已变化，请重新下载") }; return }
+        if (asset !in _state.value.assets) { _state.update { it.copy(error = "附件列表已变化，请重新下载", errorTitle = "下载失败") }; return }
         startDownloads(setOf(id), allowAssetPicker = false, selectedAsset = asset)
     }
 
@@ -395,14 +396,14 @@ class CloudViewModel(context: Context) : ViewModel() {
                     if (!fetchTask(task, allowAssetPicker && tasks.size == 1, selectedAsset)) false
                     else {
                         check()
-                        taskProgress(task.id) { it.copy(phase = DownloadPhase.WRITING, message = "直接覆盖写入，不备份、不回滚") }
+                        taskProgress(task.id) { it.copy(phase = DownloadPhase.WRITING, message = "") }
                         downloadStore.overwrite(Uri.parse(target), downloaded, ::check) { report ->
                             taskProgress(task.id) { it.copy(completedPaths = report.completedPaths,
                                 possiblyIncompletePaths = report.possiblyIncompletePaths, skippedPaths = report.skippedPaths,
                                 createdDirectories = report.createdDirectories, notStartedPaths = report.notStartedPaths) }
                         }
-                        // Keep write evidence and COMPLETE phase; reset only transient transfer display state.
-                        taskProgress(task.id) { it.copy(downloadedBytes = 0, totalBytes = null, message = "") }
+                        // Keep the completed phase, transfer totals, and verified write evidence visible.
+                        taskProgress(task.id) { it.copy(message = "") }
                         true
                     }
                 } catch (error: Exception) {

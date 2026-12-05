@@ -449,15 +449,18 @@ class CloudAndroidTest {
                 assertNotNull(device.wait(Until.findObject(By.text("下载任务")), 10_000))
                 assertFalse(device.hasObject(By.text("连接"))); assertFalse(device.hasObject(By.text("批量添加")))
                 assertFalse(device.hasObject(By.text("操作状态"))); assertFalse(device.hasObject(By.text("恢复与范围")))
-                assertNotNull(show(By.text("解压路径")))
+                assertFalse(device.hasObject(By.text("解压路径")))
                 assertNotNull(show(By.text("GitHub Token")))
                 assertFalse(device.hasObject(By.text("下载 GitHub Token")))
                 assertFalse(device.hasObject(By.text("Token")))
                 val folder = show(By.desc("选择解压路径")).visibleBounds
                 assertTrue(folder.centerX() > device.displayWidth * 3 / 4)
                 assertTrue(folder.top < device.displayHeight / 4)
+                show(By.desc("选择解压路径")).click(); device.waitForIdle()
+                assertNotNull(show(By.text("尚未选择文件夹")))
+                assertNotNull(show(By.text("选择文件夹")))
+                show(By.text("取消")).click(); device.waitForIdle()
                 val tokenTitleLeft = show(By.text("GitHub Token")).visibleBounds.left
-                assertEquals(tokenTitleLeft, show(By.text("解压路径")).visibleBounds.left)
                 assertEquals(tokenTitleLeft, show(By.text("下载任务")).visibleBounds.left)
                 assertButtonDisabled("批量下载（0）")
                 click("下载任务")
@@ -607,7 +610,7 @@ class CloudAndroidTest {
     }
 
     /** Deterministic render fixture only; byte transfer itself is tested by protocol regressions. */
-    @Test fun progressCardRendersKnownAndUnknownByteTotalsAndStopsAfterCompletion() {
+    @Test fun progressCardKeepsCompletionStatusAndKnownByteTotals() {
         val task = DownloadTask("progress-fixture", "下载进度示例", "https://example.com/progress.zip")
         CloudPreferences(context).save(CloudProfile(downloadTasks = listOf(task)), "")
         val vm = model()
@@ -643,11 +646,12 @@ class CloudAndroidTest {
                 val summary = "已验证写入 1 项 · 保护跳过 0 项；未保留备份"
                 main { fixture.value = fixture.value.copy(busy = false, packagePaths = listOf("result.yaml"),
                     downloadProgress = mapOf(task.id to DownloadTaskProgress(phase = DownloadPhase.COMPLETE,
-                        downloadedBytes = 4_194_304, totalBytes = 4_194_304, message = summary,
+                        downloadedBytes = 4_194_304, totalBytes = 4_194_304, message = "",
                         completedPaths = listOf("result.yaml")))) }
+                assertNotNull(device.wait(Until.findObject(By.text("下载完成")), 5_000))
+                assertNotNull(device.wait(Until.findObject(By.text("4.00 MiB / 4.00 MiB")), 5_000))
                 assertTrue(device.wait(Until.gone(By.desc("下载进度:${task.id}")), 5_000))
                 assertFalse(device.hasObject(By.text("已完成")))
-                assertFalse(device.hasObject(By.text("4.00 MiB / 4.00 MiB")))
                 assertFalse(device.hasObject(By.text("2.00 MiB / 总大小未知")))
                 assertFalse(device.hasObject(By.text(summary)))
                 device.findObject(By.desc("展开任务:${task.id}")).click(); device.waitForIdle()
