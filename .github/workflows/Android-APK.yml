@@ -191,14 +191,14 @@ jobs:
         if: ${{ steps.mode.outputs.preview == 'true' }}
         run: python3 scripts/validate_scheme_release.py
 
-      - name: Test cloud preview Release variant
+      - name: Test cloud preview unit tests (no Debug APK)
         if: ${{ steps.mode.outputs.preview == 'true' }}
         shell: bash
         env:
           CLOUD_PREVIEW_BUILD: "true"
           RELEASE_VERSION_NAME: ${{ steps.version.outputs.name }}
           RELEASE_VERSION_CODE: ${{ steps.version.outputs.code }}
-        run: ./gradlew :app:testReleaseUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Upload preview test reports
         if: ${{ always() && steps.mode.outputs.preview == 'true' }}

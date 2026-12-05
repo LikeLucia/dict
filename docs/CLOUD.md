@@ -98,7 +98,8 @@ ZIP 拒绝路径穿越、绝对路径、符号链接、特殊文件、重复／�
 
 ## 验证方式与首版限制
 
-- 分支 CI 执行 Release 变体 JVM 单元测试、离线模板检查和签名 Release APK 构建／验签，检查 APK 不可调试且保留独立包名，上传 Release APK 与测试报告 artifacts；正式版本文件不回写，App Release 发布步骤跳过。
+- 分支 CI 执行既有 JVM 单元测试、离线模板检查和签名 Release APK 构建／验签，检查 APK 不可调试且保留独立包名，上传 Release APK 与测试报告 artifacts；正式版本文件不回写，App Release 发布步骤跳过。
+- 当前工程只提供 `testDebugUnitTest` 任务，CI 保留该任务做 JVM 回归测试，但不执行 `assembleDebug`、不生成 Debug APK；交付 APK 只由 `assembleRelease` 生成。
 - JVM 测试使用假的 HTTP 连接验证客户端协议，覆盖固定提交／内容校验、Token 重定向规则、空仓初始化、缺失分支和写入取消结果；不是向真实私有仓库上传测试。
 - 模板检查包含真实离线打包、语法检查、shell+gh stub 分支与失败停止测试，以及静态发布顺序断言；不是线上 Actions 发布、丢响应或并发事务实测。
 - SAF 实际目录提供方、Keystore、手机上五项底栏布局及真机读写／回滚仍需实际设备验收。未授权安装 App 或写入真实个人方案目录，因此没有执行这些步骤。
