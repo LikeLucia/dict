@@ -36,6 +36,10 @@ data class CloudUiState(
     val progress: String = "",
     val error: String? = null,
     val tokenSaved: Boolean = false,
+    val downloadTokenSaved: Boolean = false,
+    val downloadConfigurationReady: Boolean = false,
+    val selectedDownloadIds: Set<String> = emptySet(),
+    val downloadProgress: Map<String, DownloadTaskProgress> = emptyMap(),
     val assets: List<RemoteAsset> = emptyList(),
     val upload: UploadPreview? = null,
     val packagePaths: List<String> = emptyList(),
@@ -54,13 +58,11 @@ class CloudViewModel(context: Context) : ViewModel() {
     private val directories = CloudDirectoryStore(resolver)
     private val _state = MutableStateFlow(CloudUiState())
     val state = _state.asStateFlow()
-    private data class Configuration(val profile: CloudProfile, val token: String) {
+    private data class Configuration(val profile: CloudProfile, val token: String?, val downloadToken: String?) {
         override fun toString(): String = "CloudConfiguration(redacted)"
     }
-    @Volatile private var credentialWritable = false
-    private val configuration = LatestConfigurationWriter(Configuration(CloudProfile(), "")) { value ->
-        if (!credentialWritable) throw CloudException("请先重新输入Token，原凭据不会被自动覆盖")
-        preferences.save(value.profile, value.token)
+    private val configuration = LatestConfigurationWriter(Configuration(CloudProfile(), null, null)) { value ->
+        preferences.save(value.profile, value.token, value.downloadToken)
     }
     // Independent IO owner: the final drain must survive viewModelScope cancellation.
     private val autoSave = ConfigurationAutosaver(::persistConfiguration, { error ->
@@ -83,10 +85,14 @@ class CloudViewModel(context: Context) : ViewModel() {
         launchOperation("读取配置", requiresConfiguration = false) {
             try {
                 val saved = preferences.load()
-                configuration.replaceLoaded(Configuration(saved.profile, saved.token))
-                credentialWritable = saved.error == null
+                configuration.replaceLoaded(Configuration(saved.profile, saved.token.takeIf { saved.error == null },
+                    saved.downloadToken.takeIf { saved.downloadError == null }))
                 _state.update { it.copy(profile = saved.profile, tokenSaved = saved.token.isNotEmpty(),
-                    error = saved.error, configurationLoaded = true, configurationReady = saved.error == null) }
+                    downloadTokenSaved = saved.downloadToken.isNotEmpty(),
+                    error = listOfNotNull(saved.error, saved.downloadError).takeIf { errors -> errors.isNotEmpty() }?.joinToString("\n"),
+                    configurationLoaded = true, configurationReady = saved.error == null,
+                    downloadConfigurationReady = saved.downloadError == null,
+                    selectedDownloadIds = emptySet(), downloadProgress = emptyMap()) }
             } finally { _state.update { it.copy(loading = false) } }
         }
     }
@@ -111,17 +117,29 @@ class CloudViewModel(context: Context) : ViewModel() {
         if (schedule) scheduleSave()
     }
 
-    fun tokenInputValue(): String = if (_state.value.configurationLoaded) configuration.current().token else ""
+    fun tokenInputValue(): String = if (_state.value.configurationLoaded) configuration.current().token.orEmpty() else ""
 
     fun updateToken(value: String) {
         if (!_state.value.configurationLoaded || _state.value.busy) return
         val next = value.trim()
         try { GitHubCloudClient(next) }
         catch (_: IllegalArgumentException) { _state.update { it.copy(error = "Token格式无效", configurationReady = false) }; return }
-        credentialWritable = true // Only an actual edit can replace an unreadable saved credential.
         configuration.update { it.copy(token = next) }
         dismissUpload()
         _state.update { it.copy(tokenSaved = next.isNotEmpty(), configurationReady = true) }
+        scheduleSave()
+    }
+
+    fun downloadTokenInputValue(): String = if (_state.value.configurationLoaded) configuration.current().downloadToken.orEmpty() else ""
+
+    fun updateDownloadToken(value: String) {
+        if (!_state.value.configurationLoaded || _state.value.busy) return
+        val next = value.trim()
+        try { GitHubCloudClient(next) }
+        catch (_: IllegalArgumentException) { _state.update { it.copy(error = "下载Token格式无效", downloadConfigurationReady = false) }; return }
+        configuration.update { it.copy(downloadToken = next) }
+        _state.update { it.copy(downloadTokenSaved = next.isNotEmpty(), downloadConfigurationReady = true,
+            assets = emptyList(), assetTaskId = null) }
         scheduleSave()
     }
 
@@ -130,12 +148,12 @@ class CloudViewModel(context: Context) : ViewModel() {
 
     private fun check() { worker?.ensureActive() }
     private fun status(value: String) { _state.update { it.copy(progress = value) } }
-    private fun client() = GitHubCloudClient(configuration.current().token, ::status, ::check)
+    private fun client() = GitHubCloudClient(configuration.current().token.orEmpty(), ::status, ::check)
     private fun stage(): File = Files.createTempDirectory(stages.toPath(), "task-").toFile()
 
-    private fun launchOperation(label: String, cancellable: Boolean = true, requiresConfiguration: Boolean = true, action: suspend () -> Unit) {
+    private fun launchOperation(label: String, cancellable: Boolean = true, requiresConfiguration: Boolean = true, download: Boolean = false, action: suspend () -> Unit) {
         if (_state.value.busy) return
-        if (requiresConfiguration && !_state.value.configurationReady) {
+        if (requiresConfiguration && !(if (download) _state.value.downloadConfigurationReady else _state.value.configurationReady)) {
             _state.update { it.copy(error = "请先完成配置读取或重新输入Token") }; return
         }
         _state.update { it.copy(busy = true, cancellable = cancellable, progress = label, error = null) }
@@ -147,7 +165,7 @@ class CloudViewModel(context: Context) : ViewModel() {
                     action()
                 }
             } catch (_: CancellationException) {
-                notice("已取消；上传中断时请检查远端后重新操作")
+                notice(if (download) "已取消下载；已写入项不会撤销，请核对卡片结果" else "已取消；上传中断时请检查远端后重新操作")
             } catch (error: Exception) {
                 val message = if (error is CloudException || error is IllegalArgumentException) error.message else null
                 _state.update { it.copy(error = message ?: "云端操作失败，请检查网络、目录授权和剩余空间") }
@@ -204,7 +222,7 @@ class CloudViewModel(context: Context) : ViewModel() {
     }
 
     fun addDownloadTask(): String? {
-        if (!_state.value.configurationReady || _state.value.busy) return null
+        if (!_state.value.configurationLoaded || _state.value.busy) return null
         return try {
             val task = DownloadTasks.blank(_state.value.profile.downloadTasks)
             changeProfile { it.copy(downloadTasks = it.downloadTasks + task) }
@@ -213,24 +231,35 @@ class CloudViewModel(context: Context) : ViewModel() {
     }
 
     fun addDownloadTasks(text: String): Boolean {
-        if (!_state.value.configurationReady || _state.value.busy) return false
+        if (!_state.value.configurationLoaded || _state.value.busy) return false
         return try {
             changeProfile { it.copy(downloadTasks = DownloadTasks.addBatch(it.downloadTasks, text)) }
             true
         } catch (error: Exception) { _state.update { it.copy(error = error.message ?: "无法添加任务") }; false }
     }
 
+    fun toggleDownloadTaskSelection(id: String) {
+        if (!_state.value.configurationLoaded || _state.value.busy || _state.value.profile.downloadTasks.none { it.id == id }) return
+        _state.update { it.copy(selectedDownloadIds = if (id in it.selectedDownloadIds) it.selectedDownloadIds - id else it.selectedDownloadIds + id) }
+    }
+
+    fun setAllDownloadsSelected(selected: Boolean) {
+        if (!_state.value.configurationLoaded || _state.value.busy) return
+        _state.update { it.copy(selectedDownloadIds = if (selected) it.profile.downloadTasks.map { task -> task.id }.toSet() else emptySet()) }
+    }
+
     fun updateDownloadTask(task: DownloadTask) = updateDownloadTask(task.id) { task }
 
     /** Resolve each field edit against current state, not a task captured before recomposition. */
     fun updateDownloadTask(id: String, change: (DownloadTask) -> DownloadTask) {
-        if (!_state.value.configurationReady || _state.value.busy) return
+        if (!_state.value.configurationLoaded || _state.value.busy) return
         try {
             val old = configuration.current().profile.downloadTasks.singleOrNull { it.id == id } ?: return
             val task = change(old)
             require(task.id == id) { "任务标识不能修改" }
             DownloadTasks.checked(task)
             if (old.url != task.url || old.fileName != task.fileName) {
+                _state.update { it.copy(downloadProgress = it.downloadProgress - task.id) }
                 if (_state.value.assetTaskId == task.id) _state.update { it.copy(assets = emptyList(), assetTaskId = null) }
                 if (_state.value.packageTaskId == task.id) clearDownload()
             }
@@ -242,14 +271,16 @@ class CloudViewModel(context: Context) : ViewModel() {
     }
 
     fun deleteDownloadTask(id: String) {
-        if (!_state.value.configurationReady || _state.value.busy) return
+        if (!_state.value.configurationLoaded || _state.value.busy) return
         if (_state.value.assetTaskId == id) _state.update { it.copy(assets = emptyList(), assetTaskId = null) }
         if (_state.value.packageTaskId == id) clearDownload()
         changeProfile { it.copy(downloadTasks = it.downloadTasks.filterNot { task -> task.id == id }) }
+        _state.update { it.copy(selectedDownloadIds = it.selectedDownloadIds - id, downloadProgress = it.downloadProgress - id) }
     }
 
     fun setDirectory(uri: Uri, source: Boolean) {
-        launchOperation("保存文件夹授权") {
+        launchOperation("保存文件夹授权", requiresConfiguration = false) {
+            if (!_state.value.configurationLoaded) throw CloudException("请先读取配置")
             resolver.takePersistableUriPermission(uri, if (source) Intent.FLAG_GRANT_READ_URI_PERMISSION else
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             dismissUpload()
@@ -308,75 +339,138 @@ class CloudViewModel(context: Context) : ViewModel() {
         _state.update { it.copy(packagePaths = emptyList(), packageTaskId = null, installReady = false, protectCustom = true, installAdded = emptyList(), installOverwritten = emptyList(), installProtected = emptyList()) }
     }
 
-    private fun stagePackage(file: File, name: String) {
+    private fun taskProgress(id: String, change: (DownloadTaskProgress) -> DownloadTaskProgress) {
+        _state.update { state -> state.copy(downloadProgress = state.downloadProgress +
+            (id to change(state.downloadProgress[id] ?: DownloadTaskProgress()))) }
+    }
+
+    private fun stagePackage(file: File, name: String, id: String) {
         val files = if (SafePackage.isZip(file)) {
-            status("自动安全解压ZIP，保留包内目录")
+            taskProgress(id) { it.copy(phase = DownloadPhase.EXTRACTING, message = "安全解压ZIP，保留包内目录") }
             val target = File(file.parentFile, "extracted")
             SafePackage.extractZip(file, target, ::check).associateWith { File(target, it) }
         } else {
-            if (name.endsWith(".zip", true)) throw CloudException("返回内容不是ZIP，已拒绝作为方案包安装")
+            if (name.endsWith(".zip", true)) throw CloudException("返回内容不是ZIP，已拒绝写入")
             mapOf(SafePackage.safeRelativePath(name) to file)
         }
         if (files.isEmpty()) throw CloudException("下载包没有文件")
         downloaded = files
         _state.update { it.copy(packagePaths = files.keys.sorted()) }
-        notice("已下载 ${files.size} 个文件")
     }
 
-    fun downloadAsset(asset: RemoteAsset) = launchOperation("下载中") {
-        val taskId = _state.value.assetTaskId ?: throw CloudException("请重新点击任务下载")
-        if (asset !in _state.value.assets) throw CloudException("附件列表已变化，请重新下载")
-        clearDownload()
-        _state.update { it.copy(packageTaskId = taskId) }
-        val file = client().download(asset, File(stage(), "payload"))
-        stagePackage(file, asset.name)
+    // Narrow test seam: CI injects fake HTTPS and an isolated Android provider, never a public service.
+    internal var downloadConnectionFactory: ((java.net.URL) -> java.net.HttpURLConnection)? = null
+    internal var downloadStore: CloudDirectoryStore = directories
+
+    fun downloadTask(id: String) = startDownloads(setOf(id), allowAssetPicker = true)
+    fun downloadSelectedTasks() = startDownloads(_state.value.selectedDownloadIds, allowAssetPicker = false)
+
+    fun downloadAsset(asset: RemoteAsset) {
+        val id = _state.value.assetTaskId ?: return
+        if (asset !in _state.value.assets) { _state.update { it.copy(error = "附件列表已变化，请重新下载") }; return }
+        startDownloads(setOf(id), allowAssetPicker = false, selectedAsset = asset)
     }
 
-    fun downloadTask(id: String) = launchOperation("下载中") {
-        val task = _state.value.profile.downloadTasks.singleOrNull { it.id == id } ?: throw CloudException("任务已不存在")
-        clearDownload()
-        _state.update { it.copy(assets = emptyList(), assetTaskId = null, packageTaskId = id) }
-        val connection = client()
+    private fun startDownloads(ids: Set<String>, allowAssetPicker: Boolean, selectedAsset: RemoteAsset? = null) =
+        launchOperation("下载中", download = true) {
+            val target = _state.value.profile.targetTree
+            if (target.isEmpty()) throw CloudException("请先选择统一解压路径；同名文件会直接覆盖且不备份")
+            val tasks = DownloadBatch.selected(_state.value.profile.downloadTasks, ids)
+            if (tasks.isEmpty()) throw CloudException("请先勾选下载任务")
+            if (selectedAsset != null && (selectedAsset !in _state.value.assets || _state.value.assetTaskId !in ids))
+                throw CloudException("附件列表已变化，请重新下载")
+            _state.update { state -> state.copy(downloadProgress = state.downloadProgress + tasks.associate {
+                it.id to DownloadTaskProgress(targetTree = target)
+            }) }
+            DownloadBatch.run(tasks, ::check, { id, phase -> taskProgress(id) { it.copy(phase = phase) } }) { task ->
+                try {
+                    clearDownload()
+                    pruneStages() // Release the preceding task only after all its streams have closed.
+                    _state.update { it.copy(assets = emptyList(), assetTaskId = null, packageTaskId = task.id) }
+                    if (!fetchTask(task, allowAssetPicker && tasks.size == 1, selectedAsset)) false
+                    else {
+                        check()
+                        taskProgress(task.id) { it.copy(phase = DownloadPhase.WRITING, message = "直接覆盖写入，不备份、不回滚") }
+                        val result = downloadStore.overwrite(Uri.parse(target), downloaded, ::check) { report ->
+                            taskProgress(task.id) { it.copy(completedPaths = report.completedPaths,
+                                possiblyIncompletePaths = report.possiblyIncompletePaths, skippedPaths = report.skippedPaths,
+                                createdDirectories = report.createdDirectories) }
+                        }
+                        taskProgress(task.id) { it.copy(message = "已验证写入 ${result.completedPaths.size} 项 · 保护跳过 ${result.skippedPaths.size} 项；未保留备份") }
+                        true
+                    }
+                } catch (error: Exception) {
+                    val message = when (error) {
+                        is CancellationException -> "已取消；已写入项不会撤销，请核对结果清单"
+                        is CloudException, is IllegalArgumentException -> error.message ?: "下载或写入失败"
+                        else -> "下载或写入失败，请检查目录授权、网络及剩余空间"
+                    }
+                    taskProgress(task.id) { it.copy(message = message + "；未自动重试或回滚") }
+                    throw error
+                }
+            }
+            if (tasks.all { _state.value.downloadProgress[it.id]?.phase == DownloadPhase.COMPLETE })
+                notice("已完成 ${tasks.size} 个任务；同名文件已直接覆盖，未保留备份")
+        }
+
+    /** Returns false only for a single Release-page task waiting for explicit attachment selection. */
+    private fun fetchTask(task: DownloadTask, allowAssetPicker: Boolean, selectedAsset: RemoteAsset?): Boolean {
+        var offset = 0L
+        var repositoryTotal: Long? = null
+        val connection = GitHubCloudClient(configuration.current().downloadToken.orEmpty(), { message ->
+            status(message)
+            taskProgress(task.id) { it.copy(message = message) }
+        }, ::check, { bytes, total ->
+            taskProgress(task.id) { it.copy(phase = DownloadPhase.DOWNLOADING,
+                downloadedBytes = offset + bytes, totalBytes = repositoryTotal ?: total) }
+        }).apply { downloadConnectionFactory?.let { connectionFactory = it } }
+        if (selectedAsset != null) {
+            stagePackage(connection.download(selectedAsset, File(stage(), "payload")), selectedAsset.name, task.id)
+            return true
+        }
         when (val link = DownloadLinks.parse(task.url)) {
             is DownloadLink.Release -> {
                 val assets = connection.releaseAssets(link.repository, link.tag, link.latest)
                 if (link.assetName == null) {
-                    _state.update { it.copy(assets = assets, assetTaskId = id) }
-                    notice(if (assets.isEmpty()) "该发行版没有附件" else "请选择下载附件")
-                } else {
-                    val asset = assets.singleOrNull { it.name == link.assetName }
-                        ?: throw CloudException("该Release没有链接指定的附件，请核对链接")
-                    stagePackage(connection.download(asset, File(stage(), "payload")), asset.name)
+                    if (!allowAssetPicker) throw CloudException("批量下载请使用指定具体附件的链接；未写入此任务")
+                    if (assets.isEmpty()) throw CloudException("该发行版没有附件")
+                    _state.update { it.copy(assets = assets, assetTaskId = task.id) }
+                    taskProgress(task.id) { it.copy(message = "请选择具体附件后下载；尚未写入") }
+                    notice("请选择下载附件")
+                    return false
                 }
+                val asset = assets.singleOrNull { it.name == link.assetName }
+                    ?: throw CloudException("该Release没有链接指定的附件，请核对链接")
+                stagePackage(connection.download(asset, File(stage(), "payload")), asset.name, task.id)
             }
             is DownloadLink.Repository -> {
-                status("已识别为仓库内容；解析分支并固定提交")
                 val location = connection.resolveRepositoryLink(link)
                 val root = stage()
                 if (!link.directory) {
                     val asset = connection.repositoryFile(location.repository, location.branch, location.directory)
-                    stagePackage(connection.download(asset, File(root, "payload")), asset.name)
+                    stagePackage(connection.download(asset, File(root, "payload")), asset.name, task.id)
                 } else {
                     val assets = connection.repositoryFiles(location.repository, location.branch, location.directory)
+                    repositoryTotal = assets.values.sumOf { it.size }
                     val files = linkedMapOf<String, File>()
                     for ((path, asset) in assets) {
                         check()
                         val file = File(root, path)
                         if (!file.parentFile!!.isDirectory && !file.parentFile!!.mkdirs()) throw CloudException("无法创建下载目录")
                         files[path] = connection.download(asset, file)
+                        offset += file.length()
                     }
                     downloaded = files
                     _state.update { it.copy(packagePaths = files.keys.sorted()) }
-                    notice("已下载 ${files.size} 个文件 · ${location.branch.take(12)}")
                 }
             }
             is DownloadLink.Direct -> {
                 val name = SafePackage.safeRelativePath(task.fileName.trim().ifEmpty { link.fileName })
                 if ('/' in name) throw CloudException("保存文件名不能含目录")
-                status("已识别为HTTPS直链；不发送GitHub Token")
-                stagePackage(connection.downloadUrl(link.url, File(stage(), "payload")), name)
+                stagePackage(connection.downloadUrl(link.url, File(stage(), "payload")), name, task.id)
             }
         }
+        return true
     }
 
     fun stripOuterDirectory() {
@@ -396,7 +490,7 @@ class CloudViewModel(context: Context) : ViewModel() {
         _state.update { it.copy(protectCustom = value, installReady = false) }
     }
 
-    fun previewInstall() = launchOperation("检查目标新增、覆盖及保护文件") {
+    fun previewInstall() = launchOperation("检查目标新增、覆盖及保护文件", download = true) {
         install = null
         _state.update { it.copy(installReady = false) }
         val target = _state.value.profile.targetTree
@@ -407,7 +501,7 @@ class CloudViewModel(context: Context) : ViewModel() {
         status("写入预览就绪：不删除额外文件，覆盖前先备份；请核对个人补丁保护设置")
     }
 
-    fun confirmInstall() = launchOperation("备份并写入文件", cancellable = false) {
+    fun confirmInstall() = launchOperation("备份并写入文件", cancellable = false, download = true) {
         val plan = install ?: throw CloudException("请先重新预览目标目录")
         install = null
         _state.update { it.copy(installReady = false) }
@@ -416,7 +510,7 @@ class CloudViewModel(context: Context) : ViewModel() {
     }
 
     /** User-triggered SAF export only; credentials are never part of this archive. */
-    fun exportTo(uri: Uri, recovery: Boolean = false) = launchOperation("导出ZIP") {
+    fun exportTo(uri: Uri, recovery: Boolean = false) = launchOperation("导出ZIP", download = true) {
         val files = if (recovery) backups.listFiles().orEmpty().filter { File(it, "restore.json").isFile }
             .flatMap { root -> root.walkTopDown().filter { it.isFile }.toList() }
             .associateBy { it.relativeTo(backups).invariantSeparatorsPath } else downloaded

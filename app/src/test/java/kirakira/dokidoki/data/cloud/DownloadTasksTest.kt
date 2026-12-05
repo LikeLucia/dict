@@ -6,6 +6,46 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DownloadTasksTest {
+    @Test fun selectedDownloadsRunInListOrderNotCheckboxOrder() {
+        val tasks = listOf(DownloadTask("a"), DownloadTask("b"), DownloadTask("c"))
+        val ordered = DownloadBatch.selected(tasks, linkedSetOf("c", "a", "b"))
+        val calls = mutableListOf<String>()
+        val phases = mutableMapOf<String, DownloadPhase>()
+        DownloadBatch.run(ordered, {}, { id, phase -> phases[id] = phase }) { calls += it.id; true }
+        assertEquals(listOf("a", "b", "c"), calls)
+        assertTrue(phases.values.all { it == DownloadPhase.COMPLETE })
+    }
+
+    @Test fun failedOrCancelledBatchPreservesEarlierCompletionAndNeverStartsLaterTasks() {
+        for (cancelled in listOf(false, true)) {
+            val tasks = listOf(DownloadTask("a"), DownloadTask("b"), DownloadTask("c"))
+            val calls = mutableListOf<String>()
+            val phases = tasks.associate { it.id to DownloadPhase.QUEUED }.toMutableMap()
+            val failure = if (cancelled) java.util.concurrent.CancellationException("test cancellation") else CloudException("test failure")
+            val thrown = runCatching {
+                DownloadBatch.run(tasks, {}, { id, phase -> phases[id] = phase }) {
+                    calls += it.id
+                    if (it.id == "b") throw failure
+                    true
+                }
+            }.exceptionOrNull()
+            assertSame(failure, thrown)
+            assertEquals(listOf("a", "b"), calls)
+            assertEquals(DownloadPhase.COMPLETE, phases["a"])
+            assertEquals(if (cancelled) DownloadPhase.CANCELLED else DownloadPhase.FAILED, phases["b"])
+            assertEquals(DownloadPhase.NOT_STARTED, phases["c"])
+        }
+    }
+
+    @Test fun attachmentSelectionIsNotReportedAsCompletedOrFollowedByOtherTasks() {
+        val tasks = listOf(DownloadTask("page"), DownloadTask("next"))
+        val calls = mutableListOf<String>()
+        val phases = mutableMapOf<String, DownloadPhase>()
+        DownloadBatch.run(tasks, {}, { id, phase -> phases[id] = phase }) { calls += it.id; false }
+        assertEquals(listOf("page"), calls)
+        assertEquals(mapOf("page" to DownloadPhase.NOT_STARTED, "next" to DownloadPhase.NOT_STARTED), phases)
+    }
+
     @Test fun namesLinksFilenamesAndOrderSurviveRestart() {
         val tasks = listOf(DownloadTask("first", "词库", "https://example.com/dict.yaml?signature=sample", "字典.yaml"),
             DownloadTask("second", "方案", "https://github.com/owner/repo/releases/latest"))

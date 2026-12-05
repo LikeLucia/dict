@@ -32,15 +32,23 @@ data class CloudProfile(
 }
 
 internal class CloudPreferences(context: Context) {
-    // noBackupFilesDir is excluded from Android cloud/device-transfer backup, even with allowBackup=true.
+    // Both slots stay in noBackupFilesDir, with different keys and authenticated contexts.
     private val file = AtomicFile(File(context.noBackupFilesDir, "cloud-profile-v1.json"))
-    private val alias = "kirakira.cloud.token.v1"
+    private val uploadAlias = "kirakira.cloud.token.v1"
+    private val downloadAlias = "kirakira.cloud.download.token.v1"
 
-    data class Saved(val profile: CloudProfile, val token: String, val error: String? = null)
+    data class Saved(val profile: CloudProfile, val token: String, val error: String? = null,
+        val downloadToken: String = "", val downloadError: String? = null) {
+        override fun toString(): String = "SavedCloudConfiguration(redacted)"
+    }
 
-    // AtomicFile.openRead may discard .new; all instances must share the read/write lock.
+    // AtomicFile.openRead may discard .new; every instance shares this read/write lock.
     fun load(): Saved = synchronized(storageLock) { loadLocked() }
-    fun save(profile: CloudProfile, token: String) = synchronized(storageLock) { saveLocked(profile, token) }
+
+    /** null preserves that exact encrypted slot; only an explicit empty edit clears its key. */
+    fun save(profile: CloudProfile, token: String?, downloadToken: String? = null) = synchronized(storageLock) {
+        saveLocked(profile, token, downloadToken)
+    }
 
     private fun loadLocked(): Saved {
         if (!file.baseFile.exists()) return Saved(CloudProfile(), "")
@@ -52,24 +60,30 @@ internal class CloudPreferences(context: Context) {
             targetTree = json.optString("targetTree"),
             downloadUrl = download.url, legacyDownload = download.legacy, fileName = download.fileName,
             downloadTasks = DownloadTasks.read(json, download.url, download.fileName),
-            lastTarget = json.optString("lastTarget"),
-            lastCommit = json.optString("lastCommit"),
+            lastTarget = json.optString("lastTarget"), lastCommit = json.optString("lastCommit"),
         )
-        val encrypted = json.optString("token")
-        if (encrypted.isEmpty()) return Saved(profile, "")
-        try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(json.getString("iv"), Base64.NO_WRAP)))
-            cipher.updateAAD(alias.toByteArray(Charsets.UTF_8))
-            val token = String(cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)), Charsets.UTF_8)
-            return Saved(profile, token)
-        } catch (_: Exception) {
-            // Keep the profile; do not silently turn an unreadable credential into a valid login.
-            return Saved(profile, "", "Token无法解密，请重新输入；原凭据和方案文件已保留")
+        fun credential(field: String, ivField: String, alias: String): Pair<String, String?> {
+            val encrypted = json.optString(field)
+            if (encrypted.isEmpty()) return "" to null
+            return try {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key(alias, false),
+                    GCMParameterSpec(128, Base64.decode(json.getString(ivField), Base64.NO_WRAP)))
+                cipher.updateAAD(alias.toByteArray(Charsets.UTF_8))
+                String(cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)), Charsets.UTF_8) to null
+            } catch (_: Exception) {
+                "" to "${if (field == "token") "上传" else "下载"}Token无法解密，请重新输入；该页原凭据已保留"
+            }
         }
+        // The original token/iv and alias remain upload-only. Never copy them to download.
+        val upload = credential("token", "iv", uploadAlias)
+        val incoming = credential("downloadToken", "downloadIv", downloadAlias)
+        return Saved(profile, upload.first, upload.second, incoming.first, incoming.second)
     }
 
-    private fun saveLocked(profile: CloudProfile, token: String) {
+    private fun saveLocked(profile: CloudProfile, token: String?, downloadToken: String?) {
+        val previous = if ((token == null || downloadToken == null) && file.baseFile.exists())
+            file.openRead().bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) } else JSONObject()
         val json = JSONObject().apply {
             put("repository", profile.repository); put("branch", profile.branch); put("directory", profile.directory)
             put("sourceTree", profile.sourceTree); put("targetTree", profile.targetTree)
@@ -78,19 +92,26 @@ internal class CloudPreferences(context: Context) {
             put("downloadTasks", DownloadTasks.json(profile.downloadTasks))
             put("lastTarget", profile.lastTarget); put("lastCommit", profile.lastCommit)
         }
-        if (token.isNotEmpty()) {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            cipher.updateAAD(alias.toByteArray(Charsets.UTF_8))
-            json.put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            json.put("token", Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP))
+        fun credential(value: String?, field: String, ivField: String, alias: String) {
+            if (value == null) {
+                // Preserve even malformed/undecryptable bytes until this slot is explicitly edited.
+                for (name in listOf(field, ivField)) if (previous.has(name)) json.put(name, previous.get(name))
+            } else if (value.isNotEmpty()) {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, key(alias, true))
+                cipher.updateAAD(alias.toByteArray(Charsets.UTF_8))
+                json.put(ivField, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                json.put(field, Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP))
+            }
         }
+        credential(token, "token", "iv", uploadAlias)
+        credential(downloadToken, "downloadToken", "downloadIv", downloadAlias)
         val bytes = json.toString().toByteArray(Charsets.UTF_8)
         val output = file.startWrite()
         try {
             output.write(bytes)
             file.finishWrite(output)
-            // finishWrite logs rename/sync errors instead of throwing; verify publication before acknowledging it.
+            // AtomicFile logs some publication failures rather than throwing them.
             if (!file.baseFile.isFile || !file.baseFile.readBytes().contentEquals(bytes)) {
                 throw CloudException("自动保存未完成，请检查应用存储后重试")
             }
@@ -98,20 +119,21 @@ internal class CloudPreferences(context: Context) {
             file.failWrite(output)
             throw error
         }
-        // Publication and key removal share the same lock, so a newer credential cannot lose its key.
-        if (token.isEmpty()) clearTokenKey()
+        // Never delete another slot's key, or a preserved unreadable slot's key.
+        if (token == "") clearTokenKey(uploadAlias)
+        if (downloadToken == "") clearTokenKey(downloadAlias)
     }
 
-    private fun clearTokenKey() {
-        // Called only after an explicit token-clear has safely persisted the profile without a token.
+    private fun clearTokenKey(alias: String) {
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias) }
     }
 
     private companion object { val storageLock = Any() }
 
-    private fun key(): SecretKey {
+    private fun key(alias: String, create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        if (!create) throw CloudException("Token密钥不可用")
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)

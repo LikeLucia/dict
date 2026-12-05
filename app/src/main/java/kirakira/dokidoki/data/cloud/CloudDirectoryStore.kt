@@ -166,6 +166,92 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         return InstallPlan(tree, accepted, expected, added, overwritten, unchanged, protected, protectCustom)
     }
 
+    data class OverwriteResult(
+        val completedPaths: List<String> = emptyList(),
+        val possiblyIncompletePaths: List<String> = emptyList(),
+        val skippedPaths: List<String> = emptyList(),
+        val createdDirectories: List<String> = emptyList(),
+    )
+
+    /** Explicit no-backup path. Never calls install(), deletes, restores, or retries a write. */
+    fun overwrite(tree: Uri, files: Map<String, File>, check: () -> Unit,
+        onProgress: (OverwriteResult) -> Unit = {}): OverwriteResult {
+        if (files.isEmpty() || files.size > CloudChecks.MAX_FILES) throw CloudException("待写入文件为空或数量超限")
+        val accepted = files.filterKeys { SnapshotRules.accepts(it) }.toSortedMap()
+        val completed = mutableListOf<String>()
+        val uncertain = linkedSetOf<String>()
+        val madeDirectories = mutableListOf<String>()
+        val skipped = (files.keys - accepted.keys).sorted()
+        fun report() = OverwriteResult(completed.toList(), uncertain.toList(), skipped, madeDirectories.toList())
+        fun publish() { onProgress(report()) }
+        publish()
+        val before = inventory(tree, false, check)
+        SyncDecisions.checkPaths(accepted.keys, before.filterValues { !it.directory }.keys,
+            before.filterValues { it.directory }.keys)
+        val expected = linkedMapOf<String, Stamp>()
+        var total = 0L
+        for ((path, file) in accepted) {
+            check()
+            val source = CloudChecks.fingerprint(file, check, CloudChecks.MAX_DOWNLOAD_BYTES)
+            total += source.size
+            if (total > CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("待写入文件总大小超过512MiB")
+            expected[path] = Stamp(source.size, source.sha256)
+        }
+        val directories = before.filterValues { it.directory }.mapValues { it.value.uri }.toMutableMap()
+        directories[""] = root(tree)
+        for ((path, file) in accepted) {
+            check()
+            var prefix = ""
+            val parts = path.split('/')
+            for (name in parts.dropLast(1)) {
+                check()
+                val next = if (prefix.isEmpty()) name else "$prefix/$name"
+                val parent = directories.getValue(prefix)
+                val siblings = children(tree, parent)
+                if (siblings.keys.any { it.equals(name, true) && it != name }) throw CloudException("写入时出现大小写目录冲突")
+                if (next !in directories) {
+                    if (siblings.containsKey(name)) throw CloudException("写入时目录结构已变化")
+                    uncertain += "$next/"; publish() // Creation may have effects even if the provider throws.
+                    val made = DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name)
+                        ?: throw CloudException("目标目录创建失败")
+                    madeDirectories += next
+                    publish()
+                    val actual = children(tree, parent)[name]
+                    if (actual?.uri != made || !actual.directory) throw CloudException("目录提供方更改了目录名，请人工核对")
+                    directories[next] = made
+                    uncertain -= "$next/"; publish()
+                } else {
+                    val actual = siblings[name]
+                    if (actual?.uri != directories[next] || !actual.directory) throw CloudException("写入时目录结构已变化")
+                }
+                prefix = next
+            }
+            val parent = directories.getValue(prefix)
+            val name = parts.last()
+            val siblings = children(tree, parent)
+            if (siblings.keys.any { it.equals(name, true) && it != name }) throw CloudException("写入时出现大小写文件冲突")
+            val current = siblings[name]
+            if (current?.directory == true || current?.uri != before[path]?.uri) throw CloudException("目标文件结构在检查后变化，已停止")
+            // BEFORE create/open: a provider may truncate and then throw before returning a stream.
+            uncertain += path; publish()
+            val target = current?.uri ?: DocumentsContract.createDocument(resolver, parent, "application/octet-stream", name)
+                ?.also { made ->
+                    if (children(tree, parent)[name]?.uri != made) throw CloudException("目录提供方更改了文件名，请人工核对")
+                } ?: throw CloudException("目标文件创建失败")
+            (resolver.openOutputStream(target, "wt") ?: throw CloudException("目标文件不可写")).use { output ->
+                file.inputStream().use { input ->
+                    if (transfer(input, output, CloudChecks.MAX_DOWNLOAD_BYTES, check) != expected.getValue(path))
+                        throw CloudException("暂存文件在写入时变化，请人工核对")
+                }
+            }
+            if (stamp(target, check) != expected.getValue(path)) throw CloudException("写入回读校验失败，请人工核对")
+            uncertain -= path
+            completed += path
+            publish()
+        }
+        return report()
+    }
+
     /** All overwrite backups finish and are verified BEFORE any target content is changed. */
     fun install(plan: InstallPlan, backup: File, check: () -> Unit): Int {
         val fresh = preview(plan.tree, plan.files, check, plan.protectCustom)

@@ -27,6 +27,7 @@ class GitHubCloudClient(
     token: String = "",
     private val onProgress: (String) -> Unit = {},
     private val checkCancelled: () -> Unit = {},
+    private val onDownloadProgress: (Long, Long?) -> Unit = { _, _ -> },
 ) {
     internal var connectionFactory: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
     private val accessToken = token.trim()
@@ -547,6 +548,8 @@ class GitHubCloudClient(
                     if (!encoding.isNullOrBlank() && !encoding.equals("identity", true)) throw CloudException("下载返回不支持的内容编码")
                     val digest = MessageDigest.getInstance("SHA-256")
                     var total = 0L
+                    val progressSize = expectedSize.takeIf { it > 0 } ?: length.takeIf { it >= 0 }
+                    onDownloadProgress(0L, progressSize)
                     var nextProgress = 1024L * 1024
                     BufferedInputStream(connection.inputStream).use { input ->
                         input.mark(1024)
@@ -570,6 +573,7 @@ class GitHubCloudClient(
                                 total += read
                                 digest.update(buffer, 0, read)
                                 output.write(buffer, 0, read)
+                                onDownloadProgress(total, progressSize)
                                 if (total >= nextProgress) {
                                     onProgress("已下载 ${total / (1024 * 1024)} MiB")
                                     nextProgress = total + 1024 * 1024

@@ -61,3 +61,43 @@ internal object DownloadTasks {
         return task
     }
 }
+
+/** Transient execution evidence; task definitions alone are persisted, not resumable IO jobs. */
+enum class DownloadPhase { QUEUED, RESOLVING, DOWNLOADING, EXTRACTING, WRITING, COMPLETE, FAILED, CANCELLED, NOT_STARTED }
+
+data class DownloadTaskProgress(
+    val phase: DownloadPhase = DownloadPhase.QUEUED,
+    val downloadedBytes: Long = 0,
+    val totalBytes: Long? = null,
+    val message: String = "",
+    val targetTree: String = "",
+    val completedPaths: List<String> = emptyList(),
+    val possiblyIncompletePaths: List<String> = emptyList(),
+    val skippedPaths: List<String> = emptyList(),
+    val createdDirectories: List<String> = emptyList(),
+)
+
+/** Execute in saved list order. Stop once; never replay an uncertain or completed operation. */
+internal object DownloadBatch {
+    fun selected(tasks: List<DownloadTask>, ids: Set<String>): List<DownloadTask> = tasks.filter { it.id in ids }
+
+    fun run(tasks: List<DownloadTask>, check: () -> Unit,
+        phase: (String, DownloadPhase) -> Unit, execute: (DownloadTask) -> Boolean) {
+        for ((index, task) in tasks.withIndex()) {
+            try {
+                check()
+                phase(task.id, DownloadPhase.RESOLVING)
+                if (!execute(task)) {
+                    phase(task.id, DownloadPhase.NOT_STARTED)
+                    tasks.drop(index + 1).forEach { phase(it.id, DownloadPhase.NOT_STARTED) }
+                    return
+                }
+                phase(task.id, DownloadPhase.COMPLETE)
+            } catch (error: Exception) {
+                phase(task.id, if (error is java.util.concurrent.CancellationException) DownloadPhase.CANCELLED else DownloadPhase.FAILED)
+                tasks.drop(index + 1).forEach { phase(it.id, DownloadPhase.NOT_STARTED) }
+                throw error
+            }
+        }
+    }
+}
