@@ -323,7 +323,7 @@ class CloudOverwriteAndroidTest {
                     DocumentsContract.Document.COLUMN_SIZE -> file.length()
                     DocumentsContract.Document.COLUMN_LAST_MODIFIED -> file.lastModified()
                     else -> null
-                } }.toTypedArray())
+                } }.toTypedArray<Any?>())
             }
         }
 
