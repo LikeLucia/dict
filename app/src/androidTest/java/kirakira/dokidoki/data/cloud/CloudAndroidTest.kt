@@ -383,10 +383,16 @@ class CloudAndroidTest {
         }
         fun fieldText(description: String): String = editor(description).text?.toString().orEmpty()
         fun field(description: String, value: String) {
+            // Never log input values, including the sample credentials used by this fixture.
+            android.util.Log.i("CloudUiTest", "Locate editable action: $description")
+            val target = editor(description)
+            android.util.Log.i("CloudUiTest", "Set text: $description; editable=${target.isEditable}; enabled=${target.isEnabled}; password=${target.isPassword}; actions=${target.actionList.map { it.id }}")
             val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
-            assertTrue("Field must accept text: $description",
-                editor(description).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments))
+            val accepted = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+            android.util.Log.i("CloudUiTest", "Text action returned: $description; accepted=$accepted")
+            assertTrue("Field must accept text: $description", accepted)
             device.waitForIdle()
+            android.util.Log.i("CloudUiTest", "Input idle: $description")
         }
         fun toggleTask(id: String) { show(By.desc("选择任务:$id")).click(); device.waitForIdle() }
         fun assertButtonDisabled(text: String) {
