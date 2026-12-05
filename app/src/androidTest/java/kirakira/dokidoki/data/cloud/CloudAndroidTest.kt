@@ -1,5 +1,7 @@
 package kirakira.dokidoki.data.cloud
 
+import androidx.activity.compose.setContent
+import androidx.compose.ui.unit.dp
 import android.graphics.Color
 import android.os.SystemClock
 import androidx.lifecycle.ViewModelProvider
@@ -220,86 +222,184 @@ class CloudAndroidTest {
         assertEquals(vm.state.value.profile.downloadTasks, model().state.value.profile.downloadTasks)
     }
 
-    @Test fun taskUiSupportsEditingBatchDeletionAndMaskedAutomaticTokenSave() {
+    private fun captureScreen(device: UiDevice, name: String) {
+        require(name.matches(Regex("cloud-[a-z-]+\\.png")))
+        val path = "/data/local/tmp/$name"
+        device.executeShellCommand("screencap -p $path")
+        val size = device.executeShellCommand("stat -c %s $path").trim().toLongOrNull() ?: 0L
+        assertTrue("Missing screenshot $name", size > 0)
+    }
+
+    @Test fun taskUiSupportsInlineEditingSelectionDeletionAndSharedMaskedToken() {
         val device = UiDevice.getInstance(instrumentation)
-        device.wakeUp()
-        device.executeShellCommand("wm dismiss-keyguard")
-        device.pressHome()
-        device.waitForIdle()
-        fun capture(name: String) {
-            // connectedAndroidTest may uninstall the target and remove its external-files directory.
-            require(name.matches(Regex("cloud-[a-z-]+\\.png")))
-            val path = "/data/local/tmp/$name"
-            device.executeShellCommand("screencap -p $path")
-            // UiAutomation uses Runtime.exec, not an interactive shell (no && or redirection).
-            val size = device.executeShellCommand("stat -c %s $path").trim().toLongOrNull() ?: 0L
-            assertTrue("Missing screenshot $name", size > 0)
-        }
-        fun click(text: String) {
-            val target = device.wait(Until.findObject(By.text(text)), 10_000) ?: run {
-                capture("cloud-failure.png")
-                throw IllegalArgumentException("Missing UI: $text")
+        device.wakeUp(); device.executeShellCommand("wm dismiss-keyguard"); device.pressHome(); device.waitForIdle()
+        fun top() {
+            repeat(3) {
+                device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 10,
+                    device.displayWidth / 2, device.displayHeight * 8 / 10, 20)
+                device.waitForIdle()
             }
-            target.click()
         }
+        fun show(selector: androidx.test.uiautomator.BySelector): androidx.test.uiautomator.UiObject2 {
+            device.wait(Until.findObject(selector), 1_000)?.let { return it }
+            top()
+            repeat(8) {
+                device.findObject(selector)?.let { return it }
+                device.swipe(device.displayWidth / 2, device.displayHeight * 8 / 10,
+                    device.displayWidth / 2, device.displayHeight * 3 / 10, 20)
+                device.waitForIdle()
+            }
+            captureScreen(device, "cloud-failure.png")
+            throw AssertionError("UI target missing: $selector")
+        }
+        fun click(text: String) { show(By.text(text)).click(); device.waitForIdle() }
+        fun field(description: String, value: String) { show(By.desc(description)).text = value }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             try {
-                scenario.onActivity { models += ViewModelProvider(it)[CloudViewModel::class.java] }; click("云端")
+                scenario.onActivity {
+                    models += ViewModelProvider(it)[CloudViewModel::class.java]
+                    ViewModelProvider(it)[MainViewModel::class.java].setThemeMode(ThemeMode.LIGHT)
+                }
+                click("云端")
                 assertNotNull(device.wait(Until.findObject(By.text("下载任务")), 10_000))
+                assertFalse(device.hasObject(By.text("连接"))); assertFalse(device.hasObject(By.text("批量添加")))
                 assertFalse(device.hasObject(By.text("操作状态"))); assertFalse(device.hasObject(By.text("恢复与范围")))
-                requireNotNull(device.wait(Until.findObject(By.desc("新增任务")), 5_000)).click()
-                assertNotNull(device.wait(Until.findObject(By.text("编辑下载任务")), 5_000))
-                await("three task fields") { device.findObjects(By.clazz("android.widget.EditText")).size == 3 }
-                device.findObjects(By.clazz("android.widget.EditText"))[0].text = "界面持久化任务"
-                device.findObjects(By.clazz("android.widget.EditText"))[1].text = "https://example.com/ui.yaml"
-                device.findObjects(By.clazz("android.widget.EditText"))[2].text = "ui.yaml"
-                await("all task fields saved") {
+                assertNotNull(show(By.text("解压路径")))
+                show(By.desc("新增任务")).click()
+                assertFalse(device.hasObject(By.text("编辑下载任务")))
+                field("任务名称", "界面持久化任务")
+                field("任务下载链接", "https://example.com/ui.yaml")
+                field("任务保存文件名", "ui.yaml")
+                await("all inline fields saved") {
                     runCatching { saved().profile.downloadTasks.single().let {
                         it.name == "界面持久化任务" && it.url == "https://example.com/ui.yaml" && it.fileName == "ui.yaml"
                     } }.getOrDefault(false)
                 }
-                capture("cloud-editor.png")
-                device.pressBack(); if (!device.wait(Until.gone(By.text("编辑下载任务")), 1_000)) device.pressBack()
-                assertTrue(device.wait(Until.gone(By.text("编辑下载任务")), 5_000))
-                assertNotNull(device.wait(Until.findObject(By.text("界面持久化任务")), 5_000)); click("批量添加")
-                requireNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5_000)).text =
-                    "https://example.com/ui.yaml\nhttps://example.com/batch-a\nhttps://example.com/batch-b"
-                click("添加")
-                await("deduplicated batch") { runCatching { saved().profile.downloadTasks.size == 3 }.getOrDefault(false) }
-                // Persistence completes independently of the overlay exit/recomposition.
-                assertTrue(device.wait(Until.gone(By.text("链接（一行一条）")), 5_000))
-                assertTrue(device.wait(Until.hasObject(By.desc("删除任务")), 5_000))
-                val delete = requireNotNull(device.findObjects(By.desc("删除任务")).lastOrNull())
-                delete.click(); click("删除")
-                await("single deletion") { runCatching { saved().profile.downloadTasks.size == 2 }.getOrDefault(false) }
-                capture("cloud-downloads.png"); click("连接")
-                assertNotNull(device.wait(Until.findObject(By.text("GitHub连接")), 5_000))
-                assertFalse(device.hasObject(By.textContains("验证Token"))); assertFalse(device.hasObject(By.textContains("清除Token")))
-                assertFalse(device.hasObject(By.text("加密保存Token")))
-                requireNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5_000)).text = token
+                val first = saved().profile.downloadTasks.single().id
+                captureScreen(device, "cloud-editor.png")
+                show(By.desc("收起任务:$first")).click()
+                assertTrue(device.wait(Until.gone(By.desc("任务名称")), 5_000))
+                show(By.desc("展开任务:$first")).click()
+                assertEquals("界面持久化任务", show(By.desc("任务名称")).text)
+                show(By.desc("收起任务:$first")).click()
+                show(By.desc("新增任务")).click()
+                field("任务名称", "第二任务")
+                field("任务下载链接", "https://example.com/second.yaml")
+                await("second task saved") {
+                    runCatching { saved().profile.downloadTasks.size == 2 && saved().profile.downloadTasks.last().url.endsWith("second.yaml") }.getOrDefault(false)
+                }
+                val second = saved().profile.downloadTasks.last().id
+                show(By.desc("收起任务:$second")).click()
+                click("全选")
+                await("all selected in list order") { models.single().state.value.selectedDownloadIds == setOf(first, second) }
+                assertFalse(show(By.text("批量下载（2）")).isEnabled) // No directory: do not start a network request.
+                click("取消全选")
+                await("all deselected") { models.single().state.value.selectedDownloadIds.isEmpty() }
+                show(By.desc("选择任务:$first")).click()
+                await("single checkbox selected") { models.single().state.value.selectedDownloadIds == setOf(first) }
+                show(By.desc("删除任务:$second")).click(); click("删除")
+                await("single deletion persisted") { runCatching { saved().profile.downloadTasks.size == 1 }.getOrDefault(false) }
+                assertTrue(device.wait(Until.gone(By.text("删除任务")), 5_000))
+                assertEquals(setOf(first), models.single().state.value.selectedDownloadIds)
+                top(); captureScreen(device, "cloud-downloads.png")
+                field("GitHub Token输入", token)
                 await("encrypted automatic save") {
                     !models.single().state.value.saving && runCatching { saved().token == token }.getOrDefault(false)
                 }
-                assertNotEquals(token, device.findObject(By.clazz("android.widget.EditText")).text)
-                // App theme is independent of system ui-mode. Assert rendered pixels, not just a command result.
+                assertNotEquals(token, show(By.desc("GitHub Token输入")).text)
+                assertFalse(file.readText().contains(token))
+                click("上传")
+                assertNotNull(show(By.text("仓库（owner/repo）")))
+                assertNotEquals(token, show(By.desc("GitHub Token输入")).text)
+                val replacement = "sample-shared-upload-token"
+                field("GitHub Token输入", replacement)
+                await("same credential updated on upload tab") {
+                    !models.single().state.value.saving && runCatching { saved().token == replacement }.getOrDefault(false)
+                }
+                click("下载")
+                assertEquals(replacement, models.single().tokenInputValue())
+                assertNotEquals(replacement, show(By.desc("GitHub Token输入")).text)
+                assertFalse(device.hasObject(By.text("连接")))
+                click("上传")
                 scenario.onActivity { ViewModelProvider(it)[MainViewModel::class.java].setThemeMode(ThemeMode.DARK) }
                 device.waitForIdle()
-                await("dark connection rendering") {
+                await("actual dark upload rendering") {
                     instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
                         try { Color.luminance(bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)) < 0.2f }
                         finally { bitmap.recycle() }
                     } ?: false
                 }
-                assertNotNull(device.wait(Until.findObject(By.text("GitHub连接")), 5_000))
-                capture("cloud-connection-dark.png")
+                top(); captureScreen(device, "cloud-upload-dark.png")
                 scenario.recreate()
-                assertNotNull(device.wait(Until.findObject(By.text("GitHub连接")), 5_000))
-                assertEquals(2, saved().profile.downloadTasks.size)
-                assertEquals("界面持久化任务", saved().profile.downloadTasks.first().name); assertEquals(token, saved().token)
+                assertNotNull(device.wait(Until.findObject(By.text("仓库（owner/repo）")), 5_000))
+                assertFalse(device.hasObject(By.text("解压路径"))); assertFalse(device.hasObject(By.text("连接")))
+                assertNotEquals(replacement, show(By.desc("GitHub Token输入")).text)
+                assertEquals(1, saved().profile.downloadTasks.size)
+                assertEquals("界面持久化任务", saved().profile.downloadTasks.first().name)
+                assertEquals(replacement, saved().token)
             } catch (error: Throwable) {
-                runCatching { capture("cloud-failure.png") }
-                throw error
+                runCatching { captureScreen(device, "cloud-failure.png") }; throw error
             }
         }
+    }
+
+    /** Deterministic render fixture only; byte transfer itself is tested by protocol regressions. */
+    @Test fun progressCardRendersKnownAndUnknownByteTotalsAndStopsAfterCompletion() {
+        val task = DownloadTask("progress-fixture", "下载进度示例", "https://example.com/progress.zip")
+        CloudPreferences(context).save(CloudProfile(downloadTasks = listOf(task)), "")
+        val vm = model()
+        val fixture = androidx.compose.runtime.mutableStateOf(vm.state.value.copy(busy = true, cancellable = false,
+            downloadProgress = mapOf(task.id to DownloadTaskProgress(phase = DownloadPhase.DOWNLOADING,
+                downloadedBytes = 1_572_864, totalBytes = 4_194_304))))
+        val device = UiDevice.getInstance(instrumentation)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    kirakira.dokidoki.ui.theme.DictTheme(darkTheme = false) {
+                        kirakira.dokidoki.ui.screens.CloudScreen(state = fixture.value, viewModel = vm,
+                            onPickDirectory = {}, onExportPackage = {}, bottomPadding = 0.dp)
+                    }
+                }
+            }
+            try {
+                repeat(3) {
+                    if (!device.hasObject(By.text("1.50 MiB / 4.00 MiB"))) {
+                        device.swipe(device.displayWidth / 2, device.displayHeight * 8 / 10,
+                            device.displayWidth / 2, device.displayHeight * 3 / 10, 20)
+                        device.waitForIdle()
+                    }
+                }
+                assertNotNull(device.wait(Until.findObject(By.text("1.50 MiB / 4.00 MiB")), 5_000))
+                assertNotNull(device.findObject(By.desc("下载进度:${task.id}")))
+                captureScreen(device, "cloud-progress.png")
+                main { fixture.value = fixture.value.copy(downloadProgress = mapOf(task.id to DownloadTaskProgress(
+                    phase = DownloadPhase.DOWNLOADING, downloadedBytes = 2_097_152, totalBytes = null))) }
+                assertNotNull(device.wait(Until.findObject(By.text("2.00 MiB / 总大小未知")), 5_000))
+                main { fixture.value = fixture.value.copy(busy = false, downloadProgress = mapOf(task.id to DownloadTaskProgress(
+                    phase = DownloadPhase.COMPLETE, downloadedBytes = 4_194_304, totalBytes = 4_194_304))) }
+                assertNotNull(device.wait(Until.findObject(By.text("已完成")), 5_000))
+                assertTrue(device.wait(Until.gone(By.desc("下载进度:${task.id}")), 5_000))
+            } catch (error: Throwable) {
+                runCatching { captureScreen(device, "cloud-failure.png") }; throw error
+            }
+        }
+    }
+
+    @Test fun sharedExtractionDirectorySurvivesTaskAndUploadConfigurationEdits() {
+        val target = "content://sample-test-documents/tree/unified-target"
+        CloudPreferences(context).save(CloudProfile(targetTree = target), token)
+        val vm = model()
+        main {
+            val id = requireNotNull(vm.addDownloadTask())
+            vm.updateDownloadTask(id) { it.copy(name = "统一路径任务", url = "https://example.com/a.yaml") }
+            vm.saveProfile(vm.state.value.profile.copy(repository = "owner/repo", branch = "main", directory = "scheme"))
+            vm.flushConfigurationNow()
+        }
+        await("shared extraction path preserved") {
+            !vm.state.value.saving && runCatching { saved().profile.let {
+                it.targetTree == target && it.downloadTasks.single().name == "统一路径任务" && it.repository == "owner/repo"
+            } }.getOrDefault(false)
+        }
+        assertEquals(target, model().state.value.profile.targetTree)
     }
 }

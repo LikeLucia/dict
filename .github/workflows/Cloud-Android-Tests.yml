@@ -50,7 +50,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           # This action executes each script line in a separate shell; keep status and pulls together.
           script: |
-            set +e; ./gradlew :app:connectedDebugAndroidTest --no-daemon; RESULT=$?; adb pull /data/local/tmp/cloud-editor.png app/build/cloud-editor.png; adb pull /data/local/tmp/cloud-downloads.png app/build/cloud-downloads.png; adb pull /data/local/tmp/cloud-connection-dark.png app/build/cloud-connection-dark.png; adb pull /data/local/tmp/cloud-failure.png app/build/cloud-failure.png; if [ "$RESULT" -ne 0 ]; then exit "$RESULT"; fi; test -s app/build/cloud-editor.png && test -s app/build/cloud-downloads.png && test -s app/build/cloud-connection-dark.png
+            set +e; ./gradlew :app:connectedDebugAndroidTest --no-daemon; RESULT=$?; adb pull /data/local/tmp/cloud-editor.png app/build/cloud-editor.png; adb pull /data/local/tmp/cloud-downloads.png app/build/cloud-downloads.png; adb pull /data/local/tmp/cloud-upload-dark.png app/build/cloud-upload-dark.png; adb pull /data/local/tmp/cloud-progress.png app/build/cloud-progress.png; adb pull /data/local/tmp/cloud-failure.png app/build/cloud-failure.png; if [ "$RESULT" -ne 0 ]; then exit "$RESULT"; fi; test -s app/build/cloud-editor.png && test -s app/build/cloud-downloads.png && test -s app/build/cloud-upload-dark.png && test -s app/build/cloud-progress.png
       - name: Upload Android reports and screenshots
         if: always()
         uses: actions/upload-artifact@v6
