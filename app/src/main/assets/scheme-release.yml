@@ -1,5 +1,6 @@
 # kirakira 方案仓库发布模板。复制到私有仓库 .github/workflows/scheme-release.yml。
-# 默认分支 main、方案目录 scheme；按实际仓库修改下面 branches/paths/SOURCE_DIR。
+# 默认main分支、scheme目录；更改分支须同时改push、分支守卫和两处HEAD/main。
+# 固定tag仅为Release容器锚点；当前版本只认body中的Package-commit及版本化附件。
 # 不加工词库、不执行方案脚本、不部署输入法；仅保留目录打包并更新固定 Release。
 name: Package private Rime scheme
 
@@ -41,7 +42,10 @@ jobs:
             echo "::error::This template only publishes into a private repository."
             exit 1
           }
-          case "$GITHUB_REF" in refs/heads/*) ;; *) echo "::error::Run this workflow on a branch."; exit 1;; esac
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Only refs/heads/main may publish the scheme release."
+            exit 1
+          fi
 
       - name: Package the exact source commit without changing files
         shell: bash
@@ -117,33 +121,41 @@ jobs:
         run: |
           set -euo pipefail
           # A newer upload may already be queued. Never publish a known stale snapshot.
-          HEAD_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          HEAD_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
             echo "Source branch changed; leave the previous successful release untouched."
             exit 0
           fi
           OLD_JSON="$RUNNER_TEMP/scheme-old-release.json"
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$OLD_JSON"; then
-            test "$(jq -r '.immutable // false' "$OLD_JSON")" != true || {
-              echo "::error::An immutable release cannot be overwritten. Use versioned tags instead."
-              exit 1
-            }
-          else
-            # Do not treat authentication/network errors as a missing release: create will
-            # fail safely if the fixed tag already belongs to an inaccessible release.
-            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" --title "方案同步包" --notes "Preparing the first package"
-            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$OLD_JSON"
+          # Listing includes drafts; re-use an interrupted first release, never create competing drafts.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -s --arg tag "$RELEASE_TAG" \
+              '[.[][] | select(.tag_name == $tag)] | if length > 1 then error("Duplicate fixed releases") else .[0] // null end' > "$OLD_JSON"
+          if [ "$(jq -r type "$OLD_JSON")" = null ]; then
+            # The fixed tag is created once as an anchor and is never moved to advertise a version.
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" > /dev/null; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" > /dev/null
+            fi
+            gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$RELEASE_TAG" -f target_commitish="$GITHUB_SHA" \
+              -F draft=true -f name="方案同步包" -f body="Preparing the first package" > "$OLD_JSON"
           fi
+          test "$(jq -r '.immutable // false' "$OLD_JSON")" != true || {
+            echo "::error::An immutable release cannot be overwritten. Use versioned tags instead."
+            exit 1
+          }
+          RELEASE_ID=$(jq -er '.id | select(type == "number")' "$OLD_JSON")
           for asset in "dist/scheme-$GITHUB_SHA.zip" "dist/scheme-$GITHUB_SHA.json"; do
             NAME=$(basename "$asset")
             EXPECTED="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
-            EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" | jq -r --arg name "$NAME" '.assets[] | select(.name == $name) | .digest // ""')
+            EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -r --arg name "$NAME" '.assets[] | select(.name == $name) | .digest // ""')
             if [ -n "$EXISTING" ]; then
               test "$EXISTING" = "$EXPECTED" || { echo "::error::Same version asset has different content; refusing to replace it."; exit 1; }
             else
               gh release upload "$RELEASE_TAG" "$asset"
             fi
-            STORED=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" | jq -r --arg name "$NAME" '.assets[] | select(.name == $name) | .digest // ""')
+            STORED=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -r --arg name "$NAME" '.assets[] | select(.name == $name) | .digest // ""')
             test "$STORED" = "$EXPECTED" || { echo "::error::Uploaded asset digest did not match."; exit 1; }
           done
           export OLD_JSON
@@ -168,16 +180,25 @@ jobs:
           Path(os.environ['RUNNER_TEMP'], 'scheme-notes.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
           Path(os.environ['RUNNER_TEMP'], 'scheme-keep.txt').write_text(commit + '\n' + previous + '\n')
           PY
-          # Fixed tag is a convenience pointer, not an immutable historical version.
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" -F force=true > /dev/null
-          gh release edit "$RELEASE_TAG" --draft=false --latest --title "方案同步包" --notes-file "$RUNNER_TEMP/scheme-notes.md"
+          # The body is the sole current-package record; never move the fixed tag.
+          HEAD_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "Source branch changed during upload; leave the previous package pointer untouched."
+            exit 0
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false -f make_latest=true -f name="方案同步包" \
+            -F body=@"$RUNNER_TEMP/scheme-notes.md" > /dev/null
           # Keep the current package and the previous successful one. Unrelated assets stay.
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/scheme-new-release.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RUNNER_TEMP/scheme-new-release.json"
           python3 - <<'PY' > "$RUNNER_TEMP/scheme-remove.txt"
           import json, os, re
           from pathlib import Path
           keep = set(Path(os.environ['RUNNER_TEMP'], 'scheme-keep.txt').read_text().split())
           release = json.loads(Path(os.environ['RUNNER_TEMP'], 'scheme-new-release.json').read_text())
+          expected = 'Package-commit: ' + os.environ['GITHUB_SHA']
+          if release.get('draft') or expected not in (release.get('body') or '').splitlines():
+              raise SystemExit('Current package pointer was not confirmed; refusing to prune')
           for asset in release['assets']:
               m = re.fullmatch(r'scheme-([0-9a-f]{40})[.](zip|json)', asset['name'])
               if m and m.group(1) not in keep:
