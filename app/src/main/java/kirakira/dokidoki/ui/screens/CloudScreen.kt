@@ -78,7 +78,8 @@ fun CloudScreen(
     val backdrop = LocalBarBackdrop.current?.rawBackdrop
     val restingBackdrop = rememberLayerBackdrop()
     var draft by remember(state.profile.repository, state.profile.branch, state.profile.directory) { mutableStateOf(state.profile) }
-    var token by remember { mutableStateOf("") }
+    var downloadToken by remember { mutableStateOf("") }
+    var uploadToken by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<DownloadTask?>(null) }
     var conflictConfirmed by remember(state.upload) { mutableStateOf(false) }
     val enabled = state.configurationReady && !state.loading && !state.busy
@@ -96,8 +97,13 @@ fun CloudScreen(
     BackHandler(enabled = isActive && selectedPage == 0 && expandedTaskId != null) {
         viewModel.flushConfigurationNow(); expandedTaskId = null
     }
-    // Both tabs edit one credential. Loading/masking a saved value is never a token edit.
-    LaunchedEffect(state.configurationLoaded) { if (state.configurationLoaded) token = viewModel.tokenInputValue() }
+    // Separate credentials and editor state; loading a saved value is never a token edit.
+    LaunchedEffect(state.configurationLoaded) {
+        if (state.configurationLoaded) {
+            downloadToken = viewModel.downloadTokenInputValue()
+            uploadToken = viewModel.tokenInputValue()
+        }
+    }
     LaunchedEffect(state.notice) {
         state.notice?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); viewModel.dismissNotice() }
     }
@@ -124,11 +130,19 @@ fun CloudScreen(
         },
     ) {
         Spacer(Modifier.height(12.dp))
-        CloudPanel("GitHub Token") {
-            CloudField("Token", token, state.configurationLoaded && !state.busy, secret = true, description = "GitHub Token输入") {
-                token = it; viewModel.updateToken(it)
+        key(selectedPage) {
+            CloudPanel(if (selectedPage == 0) "下载 GitHub Token" else "上传 GitHub Token") {
+                CloudField("Token", if (selectedPage == 0) downloadToken else uploadToken,
+                    state.configurationLoaded && !state.busy, secret = true,
+                    description = if (selectedPage == 0) "下载 Token输入" else "上传 Token输入") { value ->
+                    if (selectedPage == 0) { downloadToken = value; viewModel.updateDownloadToken(value) }
+                    else { uploadToken = value; viewModel.updateToken(value) }
+                }
+                val saved = if (selectedPage == 0) state.downloadTokenSaved else state.tokenSaved
+                CloudHint(if (state.saving) "正在保存…" else if (saved) "已独立加密保存 · 清空只移除此页 Token"
+                    else if (selectedPage == 0) "仅用于下载；公开下载可留空，不使用上传 Token"
+                    else "仅用于上传；请填写有仓库写权限的 Token")
             }
-            CloudHint(if (state.saving) "正在保存…" else if (state.tokenSaved) "已加密保存 · 清空输入可移除" else "公开下载可留空，私有下载和上传需相应权限")
         }
         if (!state.configurationLoaded && !state.loading) {
             CloudAction("重试读取配置", !state.busy, viewModel::reloadConfiguration)
