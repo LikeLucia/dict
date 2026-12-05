@@ -230,7 +230,7 @@ class CloudAndroidTest {
         assertTrue("Missing screenshot $name", size > 0)
     }
 
-    @Test fun taskUiSupportsInlineEditingSelectionDeletionAndSharedMaskedToken() {
+    @Test fun taskUiSupportsInlineEditingSelectionDeletionAndIndependentMaskedTokens() {
         val device = UiDevice.getInstance(instrumentation)
         device.wakeUp(); device.executeShellCommand("wm dismiss-keyguard"); device.pressHome(); device.waitForIdle()
         fun top() {
@@ -254,8 +254,8 @@ class CloudAndroidTest {
         }
         fun click(text: String) { show(By.text(text)).click(); device.waitForIdle() }
         fun field(description: String, value: String) { show(By.desc(description)).text = value }
-        fun assertMaskedToken(expected: String) {
-            val actual = show(By.desc("GitHub Token输入")).text
+        fun assertMaskedToken(description: String, expected: String) {
+            val actual = show(By.desc(description)).text
             assertTrue("Saved token must populate a nonempty masked field", actual.isNotEmpty())
             assertNotEquals(expected, actual)
         }
@@ -322,25 +322,54 @@ class CloudAndroidTest {
                 assertTrue(device.wait(Until.gone(By.text("删除任务")), 5_000))
                 assertEquals(setOf(first), models.single().state.value.selectedDownloadIds)
                 top(); captureScreen(device, "cloud-downloads.png")
-                field("GitHub Token输入", token)
-                await("encrypted automatic save") {
-                    !models.single().state.value.saving && runCatching { saved().token == token }.getOrDefault(false)
+                field("下载 Token输入", token)
+                await("independent encrypted download token save") {
+                    !models.single().state.value.saving && runCatching {
+                        saved().let { it.downloadToken == token && it.token.isEmpty() }
+                    }.getOrDefault(false)
                 }
-                assertMaskedToken(token)
+                assertMaskedToken("下载 Token输入", token)
                 assertFalse(file.readText().contains(token))
                 click("上传")
                 assertNotNull(show(By.text("仓库（owner/repo）")))
-                assertMaskedToken(token)
-                val replacement = "sample-shared-upload-token"
-                field("GitHub Token输入", replacement)
-                await("same credential updated on upload tab") {
-                    !models.single().state.value.saving && runCatching { saved().token == replacement }.getOrDefault(false)
+                assertEquals("Download token must never populate upload", "", show(By.desc("上传 Token输入")).text)
+                val replacement = "sample-independent-upload-token"
+                field("上传 Token输入", replacement)
+                await("independent encrypted upload token save") {
+                    !models.single().state.value.saving && runCatching {
+                        saved().let { it.token == replacement && it.downloadToken == token }
+                    }.getOrDefault(false)
                 }
+                assertMaskedToken("上传 Token输入", replacement)
                 click("下载")
+                assertEquals(token, models.single().downloadTokenInputValue())
                 assertEquals(replacement, models.single().tokenInputValue())
-                assertMaskedToken(replacement)
-                assertFalse(device.hasObject(By.text("连接")))
+                assertMaskedToken("下载 Token输入", token)
+                field("下载 Token输入", "")
+                await("clearing download does not clear upload") {
+                    !models.single().state.value.saving && runCatching {
+                        saved().let { it.downloadToken.isEmpty() && it.token == replacement }
+                    }.getOrDefault(false)
+                }
                 click("上传")
+                assertMaskedToken("上传 Token输入", replacement)
+                field("上传 Token输入", "")
+                await("upload clear") { !models.single().state.value.saving && saved().token.isEmpty() }
+                click("下载")
+                field("下载 Token输入", token)
+                await("download credential restored only in download") {
+                    !models.single().state.value.saving && runCatching {
+                        saved().let { it.downloadToken == token && it.token.isEmpty() }
+                    }.getOrDefault(false)
+                }
+                click("上传")
+                assertEquals("", show(By.desc("上传 Token输入")).text)
+                field("上传 Token输入", replacement)
+                await("two credentials persisted before recreation") {
+                    !models.single().state.value.saving && runCatching {
+                        saved().let { it.downloadToken == token && it.token == replacement }
+                    }.getOrDefault(false)
+                }
                 scenario.onActivity { ViewModelProvider(it)[MainViewModel::class.java].setThemeMode(ThemeMode.DARK) }
                 device.waitForIdle()
                 await("actual dark upload rendering") {
@@ -353,7 +382,10 @@ class CloudAndroidTest {
                 scenario.recreate()
                 assertNotNull(device.wait(Until.findObject(By.text("仓库（owner/repo）")), 5_000))
                 assertFalse(device.hasObject(By.text("解压路径"))); assertFalse(device.hasObject(By.text("连接")))
-                assertMaskedToken(replacement)
+                assertMaskedToken("上传 Token输入", replacement)
+                click("下载")
+                assertMaskedToken("下载 Token输入", token)
+                assertEquals(token, saved().downloadToken)
                 assertEquals(1, saved().profile.downloadTasks.size)
                 assertEquals("界面持久化任务", saved().profile.downloadTasks.first().name)
                 assertEquals(replacement, saved().token)
