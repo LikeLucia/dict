@@ -278,6 +278,62 @@ class CloudAndroidTest {
         assertFalse(file.readText().contains(token)); assertFalse(file.readText().contains("sample-new-download"))
     }
 
+    @Test fun unreadableDownloadCredentialIsPreservedWhileUploadAndProfileCanStillSave() {
+        CloudPreferences(context).save(CloudProfile(), token, "sample-download-before-key-loss")
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("kirakira.cloud.download.token.v1") }
+        val vm = model()
+        assertTrue(vm.state.value.configurationReady)
+        assertFalse(vm.state.value.downloadConfigurationReady)
+        assertNotNull(saved().downloadError); assertEquals(token, saved().token)
+        main {
+            vm.dismissError(); vm.updateToken("sample-upload-after-download-key-loss")
+            vm.addDownloadTask(); vm.flushConfigurationNow()
+        }
+        await("upload and profile save without discarding unreadable download") {
+            !vm.state.value.saving && runCatching { saved().let {
+                it.token == "sample-upload-after-download-key-loss" && it.downloadError != null && it.profile.downloadTasks.size == 1
+            } }.getOrDefault(false)
+        }
+        assertFalse(vm.state.value.downloadConfigurationReady)
+        main { vm.updateDownloadToken("sample-explicit-download-replacement"); vm.flushConfigurationNow() }
+        await("explicit download credential replacement") {
+            !vm.state.value.saving && runCatching { saved().let {
+                it.downloadToken == "sample-explicit-download-replacement" && it.downloadError == null && it.token == "sample-upload-after-download-key-loss"
+            } }.getOrDefault(false)
+        }
+        assertTrue(vm.state.value.downloadConfigurationReady)
+    }
+
+    @Test fun unreadableUploadCredentialDoesNotBlockOrGetReplacedByDownloadEdits() {
+        val download = "sample-independent-readable-download"
+        CloudPreferences(context).save(CloudProfile(), token, download)
+        val before = JSONObject(file.readText())
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("kirakira.cloud.token.v1") }
+        val vm = model()
+        assertFalse(vm.state.value.configurationReady)
+        assertTrue(vm.state.value.downloadConfigurationReady)
+        assertEquals(download, vm.downloadTokenInputValue()); assertNotNull(saved().error)
+        main {
+            vm.dismissError(); vm.updateDownloadToken("sample-download-after-upload-key-loss")
+            vm.addDownloadTask(); vm.flushConfigurationNow()
+        }
+        await("download and profile save preserve unreadable upload") {
+            !vm.state.value.saving && runCatching { saved().let {
+                it.downloadToken == "sample-download-after-upload-key-loss" && it.error != null && it.profile.downloadTasks.size == 1
+            } }.getOrDefault(false)
+        }
+        val after = JSONObject(file.readText())
+        assertEquals(before.getString("token"), after.getString("token"))
+        assertEquals(before.getString("iv"), after.getString("iv"))
+        main { vm.updateToken(""); vm.flushConfigurationNow() }
+        await("explicit upload clear keeps download") {
+            !vm.state.value.saving && runCatching { saved().let {
+                it.token.isEmpty() && it.error == null && it.downloadToken == "sample-download-after-upload-key-loss"
+            } }.getOrDefault(false)
+        }
+        assertTrue(vm.state.value.configurationReady); assertTrue(vm.state.value.downloadConfigurationReady)
+    }
+
     private fun captureScreen(device: UiDevice, name: String) {
         require(name.matches(Regex("cloud-[a-z-]+\\.png")))
         val path = "/data/local/tmp/$name"
