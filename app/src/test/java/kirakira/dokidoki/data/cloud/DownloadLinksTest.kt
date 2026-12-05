@@ -53,6 +53,7 @@ class DownloadLinksTest {
     @Test fun malformedUnsafeOrUnsupportedLinksAreRejectedWithoutEchoingInput() {
         for (url in listOf("", "http://github.com/owner/repo", "https://u:p@github.com/owner/repo",
             "https://github.com:444/owner/repo", "https://github.com/owner/repo/issues/1",
+            "https://example.com/a b?secret=private", "https://github.com/owner/repo/blob/main/a%GG.yaml",
             "https://github.com/owner/repo/blob/main", "https://github.com/owner/repo/tree/main/../a",
             "https://github.com/owner/repo/blob/main/%2e%2e/a", "https://github.com/owner/repo/blob/main/a%00.yaml",
             "https://github.com/owner/repo/releases/download/v1/a%2Fb.zip", "https://example.com/a#anchor",

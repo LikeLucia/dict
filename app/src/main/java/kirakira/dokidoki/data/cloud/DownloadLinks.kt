@@ -18,7 +18,7 @@ internal object DownloadLinks {
         try {
             val input = value.trim()
             require(input.isNotEmpty() && input.length <= 8192)
-            val uri = URI(input)
+            val uri = try { URI(input) } catch (_: java.net.URISyntaxException) { throw IllegalArgumentException() }
             val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
             val github = host in setOf("github.com", "www.github.com", "raw.githubusercontent.com")
             // GitHub line anchors are navigation only. Other links retain the no-fragment rule.

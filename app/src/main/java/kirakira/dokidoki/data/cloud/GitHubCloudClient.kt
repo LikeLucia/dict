@@ -113,8 +113,9 @@ class GitHubCloudClient(
                 catch (_: IllegalArgumentException) { continue }
             val path = parts.drop(count).joinToString("/")
             if (path.isNotEmpty()) SafePackage.safeRelativePath(path)
-            val response = request("GET", "/repos/$repo/commits/" + CloudChecks.segment(ref), accepted = setOf(200, 404))
-            if (response.status == 404) continue
+            val response = request("GET", "/repos/$repo/commits/" + CloudChecks.segment(ref), accepted = setOf(200, 404, 422))
+            // GitHub uses 422 (No commit found) as well as 404 for a missing ref.
+            if (response.status != 200) continue
             return@guarded GitHubLocation(repo, JSONObject(response.text).gitSha(), path)
         }
         throw CloudException("链接中的分支／标签不存在，或没有私有仓库读取权限")

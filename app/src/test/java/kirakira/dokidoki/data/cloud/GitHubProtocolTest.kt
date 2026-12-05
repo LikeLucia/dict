@@ -87,6 +87,80 @@ class GitHubProtocolTest {
         assertNull(observed.last().getRequestProperty("Authorization"))
     }
 
+    @Test fun slashRefResolutionHandlesRealGitHub422AndPinsMetadataAndBytes() {
+        val source = temporary.newFile().apply { writeText("old") }
+        val blob = CloudChecks.gitBlobSha(source)
+        val replies = mutableListOf<Reply>()
+        val client = GitHubCloudClient("sample-token").apply {
+            connectionFactory = { url ->
+                val reply = when {
+                    url.path.endsWith("/commits/feature%2Fsync%2Flua") -> Reply(url, 422, "{}".toByteArray())
+                    url.path.endsWith("/commits/feature%2Fsync") -> Reply(url, 200, "{\"sha\":\"$seed\"}".toByteArray())
+                    url.path.endsWith("/contents/lua/a.yaml") && url.query == "ref=$seed" && replies.size == 2 ->
+                        Reply(url, 200, "{\"type\":\"file\",\"size\":3,\"sha\":\"$blob\"}".toByteArray())
+                    url.path.endsWith("/contents/lua/a.yaml") && url.query == "ref=$seed" ->
+                        Reply(url, 200, "old".toByteArray(), "application/octet-stream")
+                    else -> error("Unpinned or unexpected request: ${url.file}")
+                }
+                reply.also { replies += it }
+            }
+        }
+        val link = DownloadLinks.parse("https://github.com/owner/repo/blob/feature/sync/lua/a.yaml") as DownloadLink.Repository
+        val resolved = client.resolveRepositoryLink(link)
+        assertEquals(GitHubLocation("owner/repo", seed, "lua/a.yaml"), resolved)
+        val asset = client.repositoryFile(resolved.repository, resolved.branch, resolved.directory)
+        assertEquals("old", client.download(asset, File(temporary.root, "slash-ref-download")).readText())
+        assertEquals(4, replies.size)
+        assertTrue(replies.all { it.requestMethod == "GET" })
+        assertTrue(replies.all { it.getRequestProperty("Authorization") == "Bearer sample-token" })
+    }
+
+    @Test fun directoryRefResolutionHandles404ButDoesNotRetryAuthorizationFailures() {
+        val paths = mutableListOf<String>()
+        val client = GitHubCloudClient().apply {
+            connectionFactory = { url ->
+                paths += url.path
+                if (url.path.endsWith("/commits/main%2Fscheme")) Reply(url, 404, "{}".toByteArray())
+                else if (url.path.endsWith("/commits/main")) Reply(url, 200, "{\"sha\":\"$seed\"}".toByteArray())
+                else error("Unexpected resolution")
+            }
+        }
+        val link = DownloadLinks.parse("https://github.com/owner/repo/tree/main/scheme") as DownloadLink.Repository
+        assertEquals(GitHubLocation("owner/repo", seed, "scheme"), client.resolveRepositoryLink(link))
+        assertEquals(2, paths.size)
+        paths.clear()
+        client.connectionFactory = { url -> paths += url.path; Reply(url, 403, "{}".toByteArray()) }
+        assertThrows(CloudException::class.java) { client.resolveRepositoryLink(link) }
+        assertEquals(1, paths.size)
+    }
+
+    @Test fun releaseLinkNamedLatestUsesTheTagEndpointAndPrivateAssetApi() {
+        val replies = mutableListOf<Reply>()
+        val client = GitHubCloudClient("sample-token").apply {
+            connectionFactory = { url ->
+                assertEquals("/repos/owner/repo/releases/tags/latest", url.path)
+                Reply(url, 200, "{\"assets\":[{\"id\":17,\"name\":\"scheme.zip\",\"size\":10}]}".toByteArray())
+                    .also { replies += it }
+            }
+        }
+        val link = DownloadLinks.parse("https://github.com/owner/repo/releases/download/latest/scheme.zip") as DownloadLink.Release
+        val asset = client.releaseAssets(link.repository, link.tag, link.latest).single()
+        assertEquals(link.assetName, asset.name)
+        assertEquals("https://api.github.com/repos/owner/repo/releases/assets/17", asset.url)
+        assertEquals("Bearer sample-token", replies.single().getRequestProperty("Authorization"))
+    }
+
+    @Test fun uploadOnlyCommitsFilesAndNeverCallsWorkflowOrReleaseEndpoints() {
+        val file = temporary.newFile().apply { writeText("a") }
+        val (client, requests) = emptyClient(file)
+        val location = GitHubLocation("owner/repo")
+        val files = mapOf("a.yaml" to file)
+        client.upload(location, files, client.previewUpload(location, files, null))
+        assertFalse(requests.any { "/actions/" in it.url.path || "/releases" in it.url.path })
+        val update = JSONObject(requests.single { it.requestMethod == "PATCH" }.sent.toString("UTF-8"))
+        assertFalse(update.getBoolean("force"))
+    }
+
     private fun emptyClient(file: File, cancellationAfterWrite: Boolean = false, branch: String = "main"): Pair<GitHubCloudClient, MutableList<Reply>> {
         var initialized = false
         var published = false
