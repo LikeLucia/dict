@@ -171,6 +171,7 @@ fun DictApp(viewModel: MainViewModel, cloudViewModel: kirakira.dokidoki.data.clo
         var specialFormatsOpen by remember { mutableStateOf(false) }
         var specialFormatEdit by remember { mutableStateOf<SpecialDictionaryFormat?>(null) }
         var sourceLicensesOpen by remember { mutableStateOf(false) }
+        var cloudTaskId by remember { mutableStateOf<String?>(null) }
         val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             viewModel.importFiles(context.contentResolver, uris)
         }
@@ -196,9 +197,6 @@ fun DictApp(viewModel: MainViewModel, cloudViewModel: kirakira.dokidoki.data.clo
         }
         val cloudPackageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             uri?.let { cloudViewModel.exportTo(it) }
-        }
-        val cloudRecoveryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-            uri?.let { cloudViewModel.exportTo(it, recovery = true) }
         }
         val startExport: (ExportPayload, Boolean) -> Unit = { payload, asZip ->
             val target = payload.copy(asZip = asZip)
@@ -249,6 +247,7 @@ fun DictApp(viewModel: MainViewModel, cloudViewModel: kirakira.dokidoki.data.clo
         }
         LaunchedEffect(state.selectedTab) {
             if (state.selectedTab != 2) detailFileId = null
+            if (state.selectedTab != 3) { cloudTaskId = null; cloudViewModel.flushConfigurationNow() }
             if (state.selectedTab != 4) {
                 aboutOpen = false
                 sourceLicensesOpen = false
@@ -269,6 +268,7 @@ fun DictApp(viewModel: MainViewModel, cloudViewModel: kirakira.dokidoki.data.clo
         BackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
         BackHandler(enabled = !state.selectionMode && state.selectedTab != 0) { viewModel.selectTab(0) }
         BackHandler(enabled = detailVisible) { detailFileId = null }
+        BackHandler(enabled = cloudTaskId != null && state.selectedTab == 3) { cloudViewModel.flushConfigurationNow(); cloudTaskId = null }
         BackHandler(enabled = specialFormatEdit != null) { specialFormatEdit = null }
         BackHandler(enabled = specialFormatEdit == null && specialFormatsOpen) { specialFormatsOpen = false }
         BackHandler(enabled = themeSettingsOpen && !specialFormatsOpen) { themeSettingsOpen = false }
@@ -411,15 +411,30 @@ fun DictApp(viewModel: MainViewModel, cloudViewModel: kirakira.dokidoki.data.clo
                                                         bottomPadding = bottomPadding,
                                                     )
 
-                                                    3 -> kirakira.dokidoki.ui.screens.CloudScreen(
-                                                        state = cloudState,
-                                                        viewModel = cloudViewModel,
-                                                        onPickDirectory = { source ->
-                                                            if (source) cloudSourceLauncher.launch(null) else cloudTargetLauncher.launch(null)
+                                                    3 -> MiuixDetailHost(
+                                                        visible = cloudTaskId != null,
+                                                        dismissImmediately = state.selectedTab != 3,
+                                                        base = {
+                                                            kirakira.dokidoki.ui.screens.CloudScreen(
+                                                                state = cloudState, viewModel = cloudViewModel,
+                                                                onEditTask = { cloudTaskId = it },
+                                                                onPickDirectory = { source ->
+                                                                    if (source) cloudSourceLauncher.launch(null) else cloudTargetLauncher.launch(null)
+                                                                },
+                                                                onExportPackage = { cloudPackageLauncher.launch("cloud-download.zip") },
+                                                                bottomPadding = bottomPadding,
+                                                            )
                                                         },
-                                                        onExportPackage = { cloudPackageLauncher.launch("cloud-download.zip") },
-                                                        onExportBackups = { cloudRecoveryLauncher.launch("cloud-recovery.zip") },
-                                                        bottomPadding = bottomPadding,
+                                                        detail = {
+                                                            cloudState.profile.downloadTasks.firstOrNull { it.id == cloudTaskId }?.let { task ->
+                                                                FullScreenContentPage {
+                                                                    kirakira.dokidoki.ui.screens.DownloadTaskEditScreen(
+                                                                        task = task, state = cloudState, viewModel = cloudViewModel,
+                                                                        onBack = { cloudTaskId = null }, bottomPadding = bottomPadding,
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
                                                     )
 
                                                     else -> SettingsScreen(

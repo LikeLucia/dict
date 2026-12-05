@@ -1,69 +1,103 @@
 package kirakira.dokidoki.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kirakira.dokidoki.data.cloud.CloudProfile
-import kirakira.dokidoki.data.cloud.DownloadProfileMigration
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kirakira.dokidoki.data.cloud.CloudUiState
 import kirakira.dokidoki.data.cloud.CloudViewModel
+import kirakira.dokidoki.data.cloud.DownloadTask
 import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.DictTopBar
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
 import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.theme.DictTheme
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.symbol.toImageVector
 
 @Composable
 fun CloudScreen(
     state: CloudUiState,
     viewModel: CloudViewModel,
+    onEditTask: (String) -> Unit,
     onPickDirectory: (Boolean) -> Unit,
     onExportPackage: () -> Unit,
-    onExportBackups: () -> Unit,
     bottomPadding: Dp,
 ) {
     var page by rememberSaveable { mutableIntStateOf(0) }
     val backdrop = LocalBarBackdrop.current?.rawBackdrop
-    // The official rc04 component keeps its springs, press deformation and drag indicator.
-    // A non-recorded fallback only satisfies its non-null API; surfaceAlpha=0 disables sampling.
     val restingBackdrop = rememberLayerBackdrop()
-    var draft by remember(state.profile) { mutableStateOf(state.profile) }
+    var draft by remember(state.profile.repository, state.profile.branch, state.profile.directory) { mutableStateOf(state.profile) }
     var token by remember { mutableStateOf("") }
+    var batch by remember { mutableStateOf(false) }
+    var batchText by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<DownloadTask?>(null) }
+    var installConfirm by remember { mutableStateOf(false) }
     var conflictConfirmed by remember(state.upload) { mutableStateOf(false) }
-    var dialog by remember { mutableIntStateOf(0) }
     val enabled = state.configurationReady && !state.loading && !state.busy
-    val dirty = draft != state.profile
+    val dirty = draft.repository != state.profile.repository || draft.branch != state.profile.branch || draft.directory != state.profile.directory
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.flushConfigurationNow()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer); viewModel.flushConfigurationNow() }
+    }
+    // Loading/recomposition only populates a masked field; it must never be treated as a token edit.
+    LaunchedEffect(state.configurationLoaded) { if (state.configurationLoaded) token = viewModel.tokenInputValue() }
+    LaunchedEffect(state.notice) {
+        state.notice?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); viewModel.dismissNotice() }
+    }
     FixedTopScrollPage(
         modifier = Modifier.imePadding(),
         bottomPadding = bottomPadding,
         topBar = {
-            DictTopBar("云端", subtitle = "方案同步 · 词库与方案下载", bottomContent = {
+            DictTopBar("云端", trailingAction = {
+                if (page == 0) GlassIconButton(onClick = {
+                    if (enabled) viewModel.addDownloadTask()?.let(onEditTask)
+                }, size = 44.dp) {
+                    Icon(MiuixIcons.Symbol.Add.toImageVector(), "新增任务", Modifier.size(28.dp), tint = DictTheme.palette.text)
+                }
+            }, bottomContent = {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
                     GlassSegmentedTabRow(
-                        tabs = listOf("下载", "上传", "连接"),
-                        selectedIndex = page,
-                        onSelect = { page = it },
-                        backdrop = backdrop ?: restingBackdrop,
-                        surfaceAlpha = if (backdrop != null) 1f else 0f,
+                        tabs = listOf("下载", "上传", "连接"), selectedIndex = page, onSelect = { page = it },
+                        backdrop = backdrop ?: restingBackdrop, surfaceAlpha = if (backdrop != null) 1f else 0f,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -71,128 +105,165 @@ fun CloudScreen(
         },
     ) {
         Spacer(Modifier.height(12.dp))
-        CloudPanel("操作状态") {
-            if (!state.configurationReady && !state.loading) {
-                CloudHint("云端配置无法读取，已禁止覆盖保存；方案目录未修改。请重试读取或检查应用存储。")
-                CloudAction("重试读取配置", !state.busy, viewModel::reloadConfiguration)
-            }
-            CloudHint(state.progress.ifEmpty { "等待手动操作" })
-            if (state.busy) {
-                CloudAction(if (state.cancellable) "取消任务" else "正在写入，请等待结果", state.cancellable, viewModel::cancel)
-            }
-            state.error?.let {
-                Text(it, color = DictTheme.palette.accent, fontSize = 13.sp)
-                CloudAction("收起提示", true, viewModel::dismissError)
-            }
-            if (dirty) CloudHint("表单有未保存修改：先保存配置，再联网操作。")
+        CloudBusyLine(state, viewModel)
+        if (!state.configurationLoaded && !state.loading) {
+            CloudAction("重试读取配置", !state.busy, viewModel::reloadConfiguration)
         }
         when (page) {
             0 -> {
-                CloudPanel("下载链接") {
-                    if (draft.legacyDownload.isNotEmpty()) {
-                        CloudHint("旧版未保存来源选择，已保留参数：${DownloadProfileMigration.description(draft.legacyDownload)}。请粘贴完整链接后保存，不会自动猜成其他来源。")
+                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("下载任务", color = DictTheme.palette.text2, modifier = Modifier.weight(1f))
+                    TextButton("批量添加", enabled = enabled, onClick = { batch = true })
+                }
+                if (state.profile.downloadTasks.isEmpty()) {
+                    CloudHint("点击右上角＋创建任务", Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+                }
+                state.profile.downloadTasks.forEach { task ->
+                    key(task.id) {
+                        DownloadTaskRow(task, enabled, { onEditTask(task.id) }, { deleteTarget = task }, { viewModel.downloadTask(task.id) })
+                        Spacer(Modifier.height(12.dp))
                     }
-                    CloudField("粘贴GitHub或公开HTTPS下载链接", draft.downloadUrl, enabled) { draft = draft.copy(downloadUrl = it) }
-                    CloudField("直链保存文件名（选填，默认沿用链接文件名）", draft.fileName, enabled) { draft = draft.copy(fileName = it) }
-                    CloudHint("无需选择来源：自动识别Release页面／附件、仓库文件／目录、raw、ZIP或其他HTTPS直链。Release页面读取附件供选择，ZIP按实际内容自动安全解压。")
-                    CloudAction("保存下载链接", enabled && dirty) { viewModel.saveProfile(draft) }
-                    CloudAction("识别链接并下载", enabled && !dirty && draft.downloadUrl.isNotBlank(), viewModel::downloadLink)
-                    CloudHint("仓库内容固定到同一提交并校验Git blob；其他网站的直链不发送Token。不解析网盘、登录页或验证码。")
-                    state.assets.forEach { asset ->
-                        CloudAction("下载 ${asset.name}（${asset.size / 1024} KiB）", enabled && !dirty) { viewModel.downloadAsset(asset) }
+                }
+                if (state.profile.legacyDownload.isNotEmpty()) {
+                    CloudHint("旧下载参数已保留，请在新任务中填写完整链接。", Modifier.padding(horizontal = 24.dp))
+                }
+                if (state.assets.isNotEmpty()) {
+                    CloudPanel("选择附件") {
+                        state.assets.forEach { asset -> CloudAction(asset.name, enabled) { viewModel.downloadAsset(asset) } }
                     }
                 }
                 if (state.packagePaths.isNotEmpty()) {
-                    CloudPanel("已暂存 ${state.packagePaths.size} 个文件") {
-                        CloudHint("方案与词库均原样保存，不执行Lua或安装脚本，不自动刷拼音／辅助码。词库如需加工，可导出后在首页明确导入。")
+                    CloudPanel("已下载 ${state.packagePaths.size} 个文件") {
                         CloudPaths(state.packagePaths)
-                        CloudAction("移除统一的一层外目录", enabled, viewModel::stripOuterDirectory)
-                        CloudAction("导出已解压内容为ZIP", enabled, onExportPackage)
-                        CloudAction("选择下载目标文件夹", enabled) { onPickDirectory(false) }
-                        CloudHint(if (state.profile.targetTree.isEmpty()) "尚未选择目标文件夹" else "目标：${state.profile.targetTree}")
-                        CloudAction(if (state.protectCustom) "已有custom补丁：保护中（点此允许覆盖）" else "警告：允许覆盖已有custom补丁（点此恢复保护）", enabled) {
+                        CloudAction("移除外层目录", enabled, viewModel::stripOuterDirectory)
+                        CloudAction("导出ZIP", enabled, onExportPackage)
+                        CloudAction("选择目标文件夹", enabled) { onPickDirectory(false) }
+                        CloudAction(if (state.protectCustom) "保护个人补丁：开" else "保护个人补丁：关", enabled) {
                             viewModel.setProtectCustom(!state.protectCustom)
                         }
-                        CloudAction("预览新增与覆盖", enabled && !dirty, viewModel::previewInstall)
+                        CloudAction("写入文件夹", enabled, viewModel::previewInstall)
                     }
                 }
                 if (state.installReady) {
-                    CloudPanel("目标目录写入预览") {
-                        CloudHint("新增 ${state.installAdded.size} · 覆盖 ${state.installOverwritten.size} · 保护／跳过 ${state.installProtected.size}")
-                        CloudPaths(state.installAdded.map { "新增 $it" } + state.installOverwritten.map { "覆盖 $it" } + state.installProtected.map { "保护 $it" })
-                        CloudHint("运行数据始终受保护；已有*.custom.yaml默认跳过，仅明确关闭个人补丁保护后可列入覆盖。先完整备份，再写入并校验；不删除目录里的额外文件。不代表输入法部署成功。第三方包可能包含会由输入法执行的Lua代码，请确认来源。")
-                        CloudAction("确认备份并写入", enabled && (state.installAdded.isNotEmpty() || state.installOverwritten.isNotEmpty())) { dialog = 2 }
+                    CloudPanel("确认写入") {
+                        CloudHint("新增 ${state.installAdded.size} · 覆盖 ${state.installOverwritten.size} · 跳过 ${state.installProtected.size}")
+                        CloudPaths(state.installOverwritten)
+                        CloudAction("写入", enabled && (state.installAdded.isNotEmpty() || state.installOverwritten.isNotEmpty())) { installConfirm = true }
                     }
                 }
             }
-            1 -> {
-                CloudPanel("私有仓库方案同步") {
-                    CloudHint("只同步方案源文件及依赖，排除build、日志、运行数据库、.git和.github；保留相对路径。首次差异和远端变化须确认，不按时间静默覆盖、不传播删除。")
-                    CloudField("上传仓库（必须为私有 owner/repo）", draft.repository, enabled) { draft = draft.copy(repository = it) }
-                    CloudField("分支；留空使用默认分支", draft.branch, enabled) { draft = draft.copy(branch = it) }
-                    CloudField("仓库内方案目录", draft.directory, enabled) { draft = draft.copy(directory = it) }
-                    CloudAction("选择本地方案文件夹", enabled) { onPickDirectory(true) }
-                    CloudHint(if (state.profile.sourceTree.isEmpty()) "尚未绑定本地方案目录" else "来源：${state.profile.sourceTree}")
-                    CloudAction("保存上传与连接配置", enabled && dirty) { viewModel.saveProfile(draft) }
-                    CloudAction("扫描并预览上传", enabled && !dirty && state.tokenSaved, viewModel::previewUpload)
-                    if (!state.tokenSaved) CloudHint("私有仓库上传必须先在连接页设置Token。公开下载不强制配置。")
-                    if (state.profile.lastCommit.isNotEmpty()) CloudHint("上次本机记录的仓库提交：${state.profile.lastCommit.take(12)}")
-                    CloudAction("拉取该仓库方案到暂存区", enabled && !dirty, viewModel::pullScheme)
-                    CloudHint("App只负责上传／下载文件。是否运行Actions、如何打包和发布Release，均由你在GitHub仓库管理；App不配置、不主动调用工作流，也不等待发布。")
-                }
-                state.upload?.let { preview ->
-                    CloudPanel("上传预览 · ${preview.branch}") {
-                        CloudHint("新增 ${preview.added.size} · 修改 ${preview.changed.size} · 相同 ${preview.unchanged} · 远端独有保留 ${preview.remoteOnly.size} · 待确认差异 ${preview.conflicts.size}")
-                        if (preview.remoteAhead.isNotEmpty()) {
-                            CloudHint("以下文件只有远端变化，请先拉取到本地；为防止旧本地内容回推，当前禁止上传。远端删除的文件需在本地明确对齐，不会自动删除。")
-                            CloudPaths(preview.remoteAhead)
-                        }
-                        CloudPaths(preview.added.map { "新增 $it" } + preview.changed.map { "修改 $it" } + preview.remoteOnly.map { "远端保留 $it" })
-                        if (preview.head == null) CloudHint("空仓首次同步会先创建安全README，再一次提交整套方案；初始化中断可能只留下README。")
-                        if (preview.conflicts.isNotEmpty()) {
-                            CloudHint("首次存在同名差异或远端已变化。建议先拉取比较；继续上传将明确以本地所列文件为准。")
-                            CloudPaths(preview.conflicts)
-                            CloudAction(if (conflictConfirmed) "已确认以本地覆盖所列差异（点此撤销）" else "我已核对，使用本地版本覆盖所列差异", enabled) { conflictConfirmed = !conflictConfirmed }
-                        }
-                        CloudAction("确认上传到私有仓库", enabled && !dirty && preview.hasChanges && preview.remoteAhead.isEmpty() && (preview.conflicts.isEmpty() || conflictConfirmed)) { dialog = 1 }
-                    }
-                }
+            1 -> CloudPanel("上传") {
+                CloudField("仓库（owner/repo）", draft.repository, enabled) { draft = draft.copy(repository = it) }
+                CloudField("分支（留空使用默认）", draft.branch, enabled) { draft = draft.copy(branch = it) }
+                CloudField("仓库目录", draft.directory, enabled) { draft = draft.copy(directory = it) }
+                CloudAction("选择本地文件夹", enabled) { onPickDirectory(true) }
+                if (state.profile.sourceTree.isNotEmpty()) CloudHint("已选择本地文件夹")
+                if (dirty) CloudAction("保存上传配置", enabled) { viewModel.saveProfile(draft) }
+                CloudAction("上传", enabled && !dirty && state.tokenSaved, viewModel::prepareUpload)
+                if (!state.tokenSaved) CloudHint("请先在连接中填写有写权限的Token")
             }
-            else -> {
-                CloudPanel("GitHub连接") {
-                    CloudHint("API固定为https://api.github.com，不能自定义。Token只发给该API主机；自定义下载链接不带Token，跨域重定向不转发凭据。")
-                    CloudHint(if (state.tokenSaved) "已有加密保存的Token（不回显）" else "未保存Token；公开下载可匿名使用，额度较低")
-                    CloudField("输入新Token（不回显）", token, enabled, secret = true) { token = it }
-                    CloudAction("加密保存Token", enabled && token.isNotBlank()) { viewModel.saveToken(token); token = "" }
-                    CloudAction("验证已保存的Token", enabled && state.tokenSaved, viewModel::verifyToken)
-                    CloudAction("清除Token", enabled) { dialog = 3 }
-                    CloudHint("公开下载：Token可选，用于提高额度。私有下载需Contents读取权限；同步需目标私有仓库Contents读写权限。建议使用仅选该仓库的fine-grained Token；App不上传工作流，不需要工作流写权限。Token及云端配置不进入普通导出或系统备份。")
+            else -> CloudPanel("GitHub连接") {
+                CloudField("Token", token, state.configurationLoaded && !state.busy, secret = true) {
+                    token = it; viewModel.updateToken(it)
                 }
-                CloudPanel("恢复与范围") {
-                    CloudHint("恢复备份 ${state.backups} 组，保存在本应用内，不随缓存清理；卸载预览版前请先导出。写入失败会尝试回滚，目录提供方不保证整套原子替换；请以错误报告为准。")
-                    CloudAction("导出全部恢复备份ZIP", enabled && state.backups > 0, onExportBackups)
-                    CloudHint("本页任务不在后台自动运行，不自动创建仓库、不监控本地编辑、不自动删云端文件、不部署输入法。私有仓库是访问控制，不是端到端加密。")
-                }
+                CloudHint(if (state.saving) "正在保存…" else if (state.tokenSaved) "已加密保存 · 清空输入可移除" else "公开下载可留空")
             }
         }
     }
-    OverlayDialog(
-        show = dialog != 0,
-        title = when (dialog) { 1 -> "确认上传"; 2 -> "确认写入"; else -> "清除Token" },
-        summary = when (dialog) {
-            1 -> "将所列方案文件提交到 ${state.profile.repository}。此操作会联网并可能触发仓库Action；不能撤回已经成功的提交。"
-            2 -> "将暂存文件写入所选目标；已有同名文件先备份。第三方方案可能含Lua，请确认来源可信。"
-            else -> "仅清除此应用保存的Token，不会撤销GitHub端Token，也不会删除方案。"
-        },
-        onDismissRequest = { dialog = 0 },
-    ) {
+    OverlayDialog(show = batch, title = "批量添加", onDismissRequest = { batch = false }) {
+        CloudField("链接（一行一条）", batchText, enabled, singleLine = false) { batchText = it }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton("取消", onClick = { dialog = 0 }, modifier = Modifier.weight(1f))
-            TextButton("确认", onClick = {
-                val action = dialog; dialog = 0
-                when (action) { 1 -> viewModel.confirmUpload(conflictConfirmed); 2 -> viewModel.confirmInstall(); 3 -> viewModel.saveToken("") }
+            TextButton("取消", onClick = { batch = false }, modifier = Modifier.weight(1f))
+            TextButton("添加", enabled = enabled && batchText.isNotBlank(), onClick = {
+                if (viewModel.addDownloadTasks(batchText)) { batchText = ""; batch = false }
             }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
         }
+    }
+    deleteTarget?.let { task ->
+        OverlayDialog(show = true, title = "删除任务", summary = "删除“${task.displayName}”？", onDismissRequest = { deleteTarget = null }) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton("取消", onClick = { deleteTarget = null }, modifier = Modifier.weight(1f))
+                TextButton("删除", enabled = enabled, onClick = { deleteTarget = null; viewModel.deleteDownloadTask(task.id) }, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+    state.upload?.let { preview ->
+        OverlayDialog(show = true, title = "确认上传", summary =
+            "${if (preview.privateRepository) "私有" else "公开"}仓库 ${state.profile.repository}\n新增 ${preview.added.size} · 修改 ${preview.changed.size}",
+            onDismissRequest = { if (!state.busy) viewModel.dismissUpload() }) {
+            if (!preview.privateRepository) CloudHint("上传后所有人可见")
+            if (preview.conflicts.isNotEmpty()) {
+                CloudPaths(preview.conflicts)
+                CloudAction(if (conflictConfirmed) "已确认覆盖差异" else "允许覆盖以上差异", !state.busy) { conflictConfirmed = !conflictConfirmed }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton("取消", enabled = !state.busy, onClick = viewModel::dismissUpload, modifier = Modifier.weight(1f))
+                TextButton("上传", enabled = !state.busy && (preview.conflicts.isEmpty() || conflictConfirmed),
+                    onClick = { viewModel.confirmUpload(conflictConfirmed) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
+    }
+    OverlayDialog(show = installConfirm, title = "写入文件", summary = "同名文件先备份。请确认第三方方案来源可信。", onDismissRequest = { installConfirm = false }) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton("取消", onClick = { installConfirm = false }, modifier = Modifier.weight(1f))
+            TextButton("写入", enabled = enabled, onClick = { installConfirm = false; viewModel.confirmInstall() }, modifier = Modifier.weight(1f))
+        }
+    }
+    state.error?.let { message ->
+        OverlayDialog(show = true, title = "操作失败", summary = message, onDismissRequest = viewModel::dismissError) {
+            TextButton("知道了", onClick = viewModel::dismissError, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+fun DownloadTaskEditScreen(
+    task: DownloadTask,
+    state: CloudUiState,
+    viewModel: CloudViewModel,
+    onBack: () -> Unit,
+    bottomPadding: Dp,
+) {
+    val enabled = state.configurationReady && !state.busy
+    FixedTopScrollPage(modifier = Modifier.imePadding(), bottomPadding = bottomPadding,
+        topBar = { DictTopBar("编辑下载任务", onBack = { viewModel.flushConfigurationNow(); onBack() }) }) {
+        Spacer(Modifier.height(12.dp))
+        CloudBusyLine(state, viewModel)
+        CloudPanel("任务") {
+            CloudField("名称", task.name, enabled) { viewModel.updateDownloadTask(task.copy(name = it)) }
+            CloudField("下载链接", task.url, enabled) { viewModel.updateDownloadTask(task.copy(url = it)) }
+            CloudField("保存文件名（可留空）", task.fileName, enabled) { viewModel.updateDownloadTask(task.copy(fileName = it)) }
+            CloudHint(if (state.saving) "正在保存…" else "自动保存")
+            CloudAction("下载", enabled && task.url.isNotBlank()) { viewModel.downloadTask(task.id); onBack() }
+        }
+    }
+}
+
+@Composable
+private fun DownloadTaskRow(task: DownloadTask, enabled: Boolean, onEdit: () -> Unit, onDelete: () -> Unit, onDownload: () -> Unit) {
+    val p = DictTheme.palette
+    DictCard(Modifier.fillMaxWidth().padding(horizontal = 24.dp).clickable(enabled = enabled, onClick = onEdit)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text(task.displayName, fontSize = 17.sp, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (task.url.isNotEmpty()) Text(task.url.substringBefore('?'), fontSize = 11.sp, color = p.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TextButton("下载", enabled = enabled && task.url.isNotBlank(), onClick = onDownload)
+            IconButton(onClick = { if (enabled) onEdit() }) {
+                Icon(MiuixIcons.Symbol.Edit.toImageVector(), "编辑任务", Modifier.size(20.dp), tint = p.text)
+            }
+            IconButton(onClick = { if (enabled) onDelete() }) {
+                Icon(MiuixIcons.Symbol.Delete.toImageVector(), "删除任务", Modifier.size(20.dp), tint = p.text)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudBusyLine(state: CloudUiState, viewModel: CloudViewModel) {
+    if (state.busy && !state.loading) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(state.progress, color = DictTheme.palette.text2, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        if (state.cancellable) TextButton("取消", onClick = viewModel::cancel)
     }
 }
 
@@ -207,14 +278,12 @@ private fun CloudPanel(title: String, content: @Composable ColumnScope.() -> Uni
 }
 
 @Composable
-private fun CloudHint(text: String) {
-    Text(text, fontSize = 12.5.sp, color = DictTheme.palette.text2)
-}
+private fun CloudHint(text: String, modifier: Modifier = Modifier) { Text(text, modifier = modifier, fontSize = 12.5.sp, color = DictTheme.palette.text2) }
 
 @Composable
 private fun CloudPaths(paths: List<String>) {
-    paths.take(60).forEach { CloudHint(it) }
-    if (paths.size > 60) CloudHint("另有${paths.size - 60}项；导出暂存包可查看完整内容。")
+    paths.take(10).forEach { CloudHint(it) }
+    if (paths.size > 10) CloudHint("另有 ${paths.size - 10} 项")
 }
 
 @Composable
@@ -223,20 +292,15 @@ private fun CloudAction(text: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CloudField(label: String, value: String, enabled: Boolean, secret: Boolean = false, onChange: (String) -> Unit) {
+private fun CloudField(label: String, value: String, enabled: Boolean, secret: Boolean = false, singleLine: Boolean = true, onChange: (String) -> Unit) {
     val p = DictTheme.palette
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         CloudHint(label)
-        BasicTextField(
-            value = value,
-            onValueChange = onChange,
-            enabled = enabled,
-            singleLine = true,
+        BasicTextField(value = value, onValueChange = onChange, enabled = enabled, singleLine = singleLine,
+            minLines = if (singleLine) 1 else 5, maxLines = if (singleLine) 1 else 8,
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text, autoCorrectEnabled = false),
-            textStyle = TextStyle(color = p.text, fontSize = 14.sp),
-            cursorBrush = SolidColor(p.accent),
-            modifier = Modifier.fillMaxWidth().background(p.card2).padding(12.dp),
-        )
+            textStyle = TextStyle(color = p.text, fontSize = 14.sp), cursorBrush = SolidColor(p.accent),
+            modifier = Modifier.fillMaxWidth().background(p.card2, RoundedCornerShape(12.dp)).padding(12.dp))
     }
 }

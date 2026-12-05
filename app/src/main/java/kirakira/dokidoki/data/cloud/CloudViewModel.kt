@@ -129,7 +129,7 @@ class CloudViewModel(context: Context) : ViewModel() {
         if (!_state.value.configurationLoaded || _state.value.busy) return
         val next = value.trim()
         try { GitHubCloudClient(next) }
-        catch (_: IllegalArgumentException) { _state.update { it.copy(error = "Token格式无效") }; return }
+        catch (_: IllegalArgumentException) { _state.update { it.copy(error = "Token格式无效", configurationReady = false) }; return }
         credentialWritable = true // Only an actual edit can replace an unreadable saved credential.
         configuration.update { it.copy(token = next) }
         dismissUpload()
