@@ -367,6 +367,13 @@ class CloudAndroidTest {
         fun click(text: String) { show(By.text(text)).click(); device.waitForIdle() }
         fun field(description: String, value: String) { show(By.desc(description)).text = value }
         fun toggleTask(id: String) { show(By.desc("选择任务:$id")).click(); device.waitForIdle() }
+        fun assertButtonDisabled(text: String) {
+            // The label can remain enabled; inspect the enclosing button semantics, not its Text child.
+            val button = generateSequence(show(By.text(text))) { it.parent }
+                .firstOrNull { it.className == "android.widget.Button" }
+            assertNotNull("Button semantic node missing: $text", button)
+            assertFalse("Button must be disabled: $text", button!!.isEnabled)
+        }
         fun assertMaskedToken(description: String, expected: String) {
             val actual = show(By.desc(description)).text.orEmpty()
             assertTrue("Saved token must populate a nonempty masked field", actual.isNotEmpty())
@@ -385,7 +392,7 @@ class CloudAndroidTest {
                 assertNotNull(show(By.text("解压路径")))
                 assertNotNull(show(By.text("GitHub Token")))
                 assertFalse(device.hasObject(By.text("下载 GitHub Token")))
-                assertFalse(show(By.text("批量下载（0）")).isEnabled)
+                assertButtonDisabled("批量下载（0）")
                 show(By.desc("新增任务")).click()
                 assertFalse(device.hasObject(By.text("编辑下载任务")))
                 field("任务名称", "界面持久化任务")
@@ -433,7 +440,7 @@ class CloudAndroidTest {
                 assertFalse(device.hasObject(By.text("取消全选")))
                 toggleTask(first); toggleTask(second)
                 await("both selected using individual checkboxes") { models.single().state.value.selectedDownloadIds == setOf(first, second) }
-                assertFalse(show(By.text("批量下载（2）")).isEnabled) // No directory: do not start a network request.
+                assertButtonDisabled("批量下载（2）") // No directory: do not start a network request.
                 toggleTask(first); toggleTask(second)
                 await("all deselected using checkboxes") { models.single().state.value.selectedDownloadIds.isEmpty() }
                 toggleTask(first)
