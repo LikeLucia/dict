@@ -10,6 +10,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
@@ -21,6 +23,7 @@ import java.util.concurrent.CancellationException
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import javax.net.ssl.SSLException
 
 /** Blocking IO; callers must use an IO dispatcher. No credentials or signed URLs enter progress/error text. */
 class GitHubCloudClient(
@@ -39,7 +42,7 @@ class GitHubCloudClient(
         }
     }
 
-    fun releaseAssets(repository: String, tag: String = "latest", latest: Boolean = tag == "latest"): List<RemoteAsset> = guarded {
+    fun releaseAssets(repository: String, tag: String = "latest", latest: Boolean = tag == "latest"): List<RemoteAsset> = guardedDownload {
         val repo = CloudChecks.repository(repository)
         val endpoint = if (latest) "latest" else "tags/" + CloudChecks.segment(CloudChecks.ref(tag))
         onProgress("读取GitHub发行资源")
@@ -61,7 +64,7 @@ class GitHubCloudClient(
     }
 
     /** Resolve a moving branch/tag ONCE, then pin metadata and all downloaded bytes to its commit. */
-    fun repositoryFile(repository: String, ref: String, path: String): RemoteAsset = guarded {
+    fun repositoryFile(repository: String, ref: String, path: String): RemoteAsset = guardedDownload {
         val repo = CloudChecks.repository(repository)
         val safePath = SafePackage.safeRelativePath(path)
         val revision = downloadRevision(repo, ref)
@@ -74,7 +77,7 @@ class GitHubCloudClient(
     }
 
     /** A directory is a commit-pinned collection, not a ZIP sent through the dictionary processor. */
-    fun repositoryFiles(repository: String, ref: String, directory: String): Map<String, RemoteAsset> = guarded {
+    fun repositoryFiles(repository: String, ref: String, directory: String): Map<String, RemoteAsset> = guardedDownload {
         val repo = CloudChecks.repository(repository)
         val prefix = if (directory.isBlank()) "" else SafePackage.safeRelativePath(directory) + "/"
         val revision = downloadRevision(repo, ref)
@@ -103,9 +106,9 @@ class GitHubCloudClient(
     }
 
     /** Resolve the longest actual ref, never silently discard a slash in branch/tag names. */
-    internal fun resolveRepositoryLink(link: DownloadLink.Repository): GitHubLocation = guarded {
+    internal fun resolveRepositoryLink(link: DownloadLink.Repository): GitHubLocation = guardedDownload {
         val repo = CloudChecks.repository(link.repository)
-        link.explicitRef?.let { return@guarded GitHubLocation(repo, downloadRevision(repo, it), "") }
+        link.explicitRef?.let { return@guardedDownload GitHubLocation(repo, downloadRevision(repo, it), "") }
         val parts = link.refAndPath
         val maximum = if (link.directory) parts.size else parts.size - 1
         for (count in maximum downTo 1) {
@@ -117,7 +120,7 @@ class GitHubCloudClient(
             val response = request("GET", "/repos/$repo/commits/" + CloudChecks.segment(ref), accepted = setOf(200, 404, 422))
             // GitHub uses 422 (No commit found) as well as 404 for a missing ref.
             if (response.status != 200) continue
-            return@guarded GitHubLocation(repo, JSONObject(response.text).gitSha(), path)
+            return@guardedDownload GitHubLocation(repo, JSONObject(response.text).gitSha(), path)
         }
         throw CloudException("链接中的分支／标签不存在，或没有私有仓库读取权限")
     }
@@ -214,7 +217,7 @@ class GitHubCloudClient(
         UploadResult(commit, plan.target.branch, paths.size)
     }
 
-    fun download(asset: RemoteAsset, destination: File): File = guarded {
+    fun download(asset: RemoteAsset, destination: File): File = guardedDownload {
         val url = CloudChecks.httpsUrl(asset.url)
         downloadTo(url, destination, asset.size, asset.sha256?.let(::validSha256), CloudChecks.isApi(url)).also { file ->
             if (asset.gitBlob != null && CloudChecks.gitBlobSha(file) != CloudChecks.commit(asset.gitBlob)) {
@@ -225,7 +228,7 @@ class GitHubCloudClient(
     }
 
     /** Custom links are anonymous, HTTPS-only; they never receive the GitHub token, even on api.github.com. */
-    fun downloadUrl(url: String, destination: File): File = guarded {
+    fun downloadUrl(url: String, destination: File): File = guardedDownload {
         onProgress("自定义链接仅支持HTTPS公开下载，不发送GitHub Token")
         downloadTo(CloudChecks.httpsUrl(url), destination, 0, null, false)
     }
@@ -544,6 +547,15 @@ class GitHubCloudClient(
         })
     }
 
+    private fun downloadConnection(url: URL, authorize: Boolean): HttpURLConnection {
+        val rawContents = CloudChecks.isApi(url) && url.path.startsWith("/repos/") && "/contents/" in url.path
+        val accept = if (rawContents) "application/vnd.github.raw+json" else "application/octet-stream"
+        return connection(url, authorize, accept).apply {
+            connectTimeout = 30_000
+            readTimeout = 120_000 // Per-read idle timeout, not a total transfer duration.
+        }
+    }
+
     private fun downloadTo(
         original: URL, destination: File, expectedSize: Long, expectedSha: String?, authorize: Boolean,
     ): File {
@@ -560,9 +572,7 @@ class GitHubCloudClient(
             for (redirects in 0..MAX_REDIRECTS) {
                 checkCancelled()
                 if (!visited.add(url.toExternalForm())) throw CloudException("下载重定向循环")
-                val rawContents = CloudChecks.isApi(url) && url.path.startsWith("/repos/") && "/contents/" in url.path
-                val accept = if (rawContents) "application/vnd.github.raw+json" else "application/octet-stream"
-                val connection = connection(url, sendAuthorization, accept)
+                val connection = downloadConnection(url, sendAuthorization)
                 try {
                     val status = connection.responseCode
                     if (status in listOf(301, 302, 303, 307, 308)) {
@@ -576,6 +586,7 @@ class GitHubCloudClient(
                     if (status != 200) throw httpFailure(connection, readBounded(connection.errorStream, MAX_ERROR_BYTES), CloudChecks.isApi(url))
                     val length = connection.contentLengthLong
                     if (length > CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("下载超过512MiB")
+                    if (expectedSize > 0 && length >= 0 && length != expectedSize) throw CloudException("下载资源大小已变化，请刷新后重试")
                     val type = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
                     if (type == "text/html" || type == "application/xhtml+xml") throw CloudException("下载返回HTML错误页，已拒绝保存")
                     if (CloudChecks.isApi(url) && "/releases/assets/" in url.path && type.contains("json")) {
@@ -583,23 +594,32 @@ class GitHubCloudClient(
                     }
                     val encoding = connection.contentEncoding
                     if (!encoding.isNullOrBlank() && !encoding.equals("identity", true)) throw CloudException("下载返回不支持的内容编码")
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    var total = 0L
+                    val required = expectedSize.takeIf { it > 0 } ?: length
+                    val available = parent.toFile().usableSpace
+                    if (required > 0 && available > 0 && available < required) throw CloudException("应用下载暂存空间不足，请先释放空间")
                     val progressSize = expectedSize.takeIf { it > 0 } ?: length.takeIf { it >= 0 }
                     onDownloadProgress(0L, progressSize)
                     var nextProgress = 1024L * 1024
-                    BufferedInputStream(connection.inputStream).use { input ->
-                        input.mark(1024)
-                        val probe = ByteArray(512)
-                        val count = input.read(probe)
-                        input.reset()
-                        if (count > 0) {
-                            val start = String(probe, 0, count, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n').lowercase(Locale.ROOT)
-                            if (start.startsWith("<!doctype html") || start.startsWith("<html") || start.startsWith("<head") || start.startsWith("<body")) {
-                                throw CloudException("下载内容是HTML错误页，已拒绝保存")
-                            }
+                    val report: (Long) -> Unit = { bytes ->
+                        onDownloadProgress(bytes, progressSize)
+                        if (bytes >= nextProgress) {
+                            onProgress("已下载 ${bytes / (1024 * 1024)} MiB")
+                            nextProgress = bytes + 1024 * 1024
                         }
-                        Files.newOutputStream(temporary).buffered().use { output ->
+                    }
+                    val parallel = connection.getHeaderField("Accept-Ranges").orEmpty().trim().equals("bytes", true) &&
+                        ParallelDownload.transfer(url, sendAuthorization, temporary.toFile(), length,
+                            connection.getHeaderField("ETag"), expectedSha != null,
+                            connect = ::downloadConnection, checkCancelled = checkCancelled,
+                            onSupported = { connection.disconnect(); onProgress("4线程分段下载") }, onBytes = report)
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var total = 0L
+                    // Parallel workers have closed and joined. Verify the assembled file before publication.
+                    BufferedInputStream(if (parallel) Files.newInputStream(temporary) else connection.inputStream).use { input ->
+                        checkCancelled()
+                        rejectHtml(input)
+                        val output = if (parallel) null else Files.newOutputStream(temporary).buffered()
+                        output.use {
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
                                 checkCancelled()
@@ -609,12 +629,8 @@ class GitHubCloudClient(
                                 if (read.toLong() > CloudChecks.MAX_DOWNLOAD_BYTES - total) throw CloudException("下载实际大小超过512MiB")
                                 total += read
                                 digest.update(buffer, 0, read)
-                                output.write(buffer, 0, read)
-                                onDownloadProgress(total, progressSize)
-                                if (total >= nextProgress) {
-                                    onProgress("已下载 ${total / (1024 * 1024)} MiB")
-                                    nextProgress = total + 1024 * 1024
-                                }
+                                output?.write(buffer, 0, read)
+                                if (!parallel) report(total)
                             }
                         }
                     }
@@ -634,6 +650,19 @@ class GitHubCloudClient(
         }
     }
 
+    private fun rejectHtml(input: BufferedInputStream) {
+        input.mark(1024)
+        val probe = ByteArray(512)
+        val count = input.read(probe)
+        input.reset()
+        if (count > 0) {
+            val start = String(probe, 0, count, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n').lowercase(Locale.ROOT)
+            if (start.startsWith("<!doctype html") || start.startsWith("<html") || start.startsWith("<head") || start.startsWith("<body")) {
+                throw CloudException("下载内容是HTML错误页，已拒绝保存")
+            }
+        }
+    }
+
     private fun validSha256(value: String): String {
         if (!Regex("[0-9a-fA-F]{64}").matches(value)) throw CloudException("资源SHA-256摘要格式无效")
         return value.lowercase(Locale.ROOT)
@@ -643,6 +672,27 @@ class GitHubCloudClient(
     private fun visibilityChanged() = CloudException("仓库可见性已变化，请重新检查并确认上传")
     private fun staleRemote() = CloudException("远端HEAD在预览后变化，请重新预览；未强制覆盖远端")
     private fun frozen(values: List<String>): List<String> = Collections.unmodifiableList(values.toList())
+
+    private inline fun <T> guardedDownload(block: () -> T): T = guarded {
+        try {
+            block()
+        } catch (error: CloudException) {
+            checkCancelled()
+            throw error
+        } catch (_: SocketTimeoutException) {
+            checkCancelled()
+            throw CloudException("下载连接或读取超时，请检查网络后重新发起下载")
+        } catch (_: UnknownHostException) {
+            checkCancelled()
+            throw CloudException("下载域名解析失败，请检查网络或DNS")
+        } catch (_: SSLException) {
+            checkCancelled()
+            throw CloudException("下载安全连接失败，请检查系统时间、证书或网络")
+        } catch (_: IOException) {
+            checkCancelled()
+            throw CloudException("下载连接中断或暂存文件操作失败，请检查网络及应用可用空间")
+        }
+    }
 
     private inline fun <T> guarded(block: () -> T): T = try {
         block()

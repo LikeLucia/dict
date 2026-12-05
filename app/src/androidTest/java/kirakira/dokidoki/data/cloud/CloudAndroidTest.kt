@@ -429,11 +429,10 @@ class CloudAndroidTest {
             android.util.Log.i("CloudUiTest", "Input idle: $description")
         }
         fun toggleTask(id: String) { show(By.desc("选择任务:$id")).click(); device.waitForIdle() }
-        fun assertButtonDisabled(text: String) {
-            // Compose exposes label/role as children; availability belongs to the nearest click receiver.
-            val button = generateSequence(show(By.text(text))) { it.parent }.firstOrNull { it.isClickable }
-            assertNotNull("Button click receiver missing: $text", button)
-            assertFalse("Button must be disabled: $text", button!!.isEnabled)
+        fun assertButtonDisabled(description: String) {
+            val button = show(By.desc(description))
+            assertFalse("Button must be disabled: $description", button.isEnabled)
+            assertFalse("Disabled icon must not receive clicks: $description", button.isClickable)
         }
         fun assertMaskedToken(description: String, expected: String) {
             val actual = fieldText(description)
@@ -454,17 +453,24 @@ class CloudAndroidTest {
                 assertNotNull(show(By.text("GitHub Token")))
                 assertFalse(device.hasObject(By.text("下载 GitHub Token")))
                 assertFalse(device.hasObject(By.text("Token")))
+                val folder = show(By.desc("选择解压路径")).visibleBounds
+                assertTrue(folder.centerX() > device.displayWidth * 3 / 4)
+                assertTrue(folder.top < device.displayHeight / 4)
+                val tokenTitleLeft = show(By.text("GitHub Token")).visibleBounds.left
+                assertEquals(tokenTitleLeft, show(By.text("解压路径")).visibleBounds.left)
+                assertEquals(tokenTitleLeft, show(By.text("下载任务")).visibleBounds.left)
                 assertButtonDisabled("批量下载（0）")
-                show(By.desc("新增任务")).click()
+                click("下载任务")
                 assertFalse(device.hasObject(By.text("编辑下载任务")))
                 field("任务名称", "界面持久化任务")
                 field("任务下载链接", "https://example.com/ui.yaml")
-                field("任务保存文件名", "ui.yaml")
+                assertFalse(device.hasObject(By.desc("任务保存文件名")))
+                assertFalse(device.hasObject(By.text("保存文件名（可留空）")))
                 assertFalse(device.hasObject(By.text("自动保存")))
                 assertFalse(device.hasObject(By.text("收起")))
                 await("all inline fields saved") {
                     runCatching { saved().profile.downloadTasks.single().let {
-                        it.name == "界面持久化任务" && it.url == "https://example.com/ui.yaml" && it.fileName == "ui.yaml"
+                        it.name == "界面持久化任务" && it.url == "https://example.com/ui.yaml" && it.fileName.isEmpty()
                     } }.getOrDefault(false)
                 }
                 val first = saved().profile.downloadTasks.single().id
@@ -489,6 +495,11 @@ class CloudAndroidTest {
                 show(By.desc("展开任务:$first")).click()
                 assertEquals("界面持久化任务", fieldText("任务名称"))
                 show(By.desc("收起任务:$first")).click()
+                val downloadIcon = show(By.desc("下载任务:$first")).visibleBounds
+                val deleteIcon = show(By.desc("删除任务:$first")).visibleBounds
+                assertTrue(downloadIcon.centerX() < deleteIcon.centerX())
+                assertEquals(downloadIcon.centerY(), deleteIcon.centerY())
+                assertFalse(show(By.desc("下载任务:$first")).isEnabled) // No shared destination selected.
                 show(By.desc("新增任务")).click()
                 field("任务名称", "第二任务")
                 field("任务下载链接", "https://example.com/second.yaml")
@@ -497,7 +508,7 @@ class CloudAndroidTest {
                 }
                 val second = saved().profile.downloadTasks.last().id
                 show(By.desc("收起任务:$second")).click()
-                assertNotNull(show(By.text("批量下载（0）")))
+                assertNotNull(show(By.desc("批量下载（0）")))
                 assertFalse(device.hasObject(By.text("全选")))
                 assertFalse(device.hasObject(By.text("取消全选")))
                 toggleTask(first); toggleTask(second)
@@ -650,7 +661,8 @@ class CloudAndroidTest {
                 assertFalse(device.hasObject(By.text("导出ZIP")))
                 for (phase in listOf(DownloadPhase.FAILED, DownloadPhase.CANCELLED)) {
                     main { fixture.value = fixture.value.copy(downloadProgress = mapOf(task.id to DownloadTaskProgress(
-                        phase = phase, message = "请核对结果；未自动重试或回滚", completedPaths = listOf("result.yaml"),
+                        phase = phase, targetTree = "content://sample-test-documents/tree/fixture",
+                        message = "请核对结果；未自动重试或回滚", completedPaths = listOf("result.yaml"),
                         possiblyIncompletePaths = listOf("partial.yaml")))) }
                     repeat(5) {
                         if (!device.hasObject(By.text("可能未完整写入（1）"))) {
@@ -662,6 +674,7 @@ class CloudAndroidTest {
                     assertNotNull(device.wait(Until.findObject(By.text("可能未完整写入（1）")), 5_000))
                     assertNotNull(device.findObject(By.text("已验证写入（1）")))
                     assertNotNull(device.findObject(By.text("partial.yaml")))
+                    assertFalse(device.hasObject(By.textStartsWith("写入目录：")))
                 }
             } catch (error: Throwable) {
                 runCatching { captureScreen(device, "cloud-failure.png") }; throw error

@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
@@ -60,7 +61,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.MoveFile
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
@@ -122,10 +123,9 @@ fun CloudScreen(
         bottomPadding = bottomPadding,
         topBar = {
             DictTopBar("云端", trailingAction = {
-                if (selectedPage == 0) GlassIconButton(onClick = {
-                    if (enabled) viewModel.addDownloadTask()?.let { expandedTaskId = it }
-                }, size = 44.dp) {
-                    Icon(MiuixIcons.Symbol.Add.toImageVector(), "新增任务", Modifier.size(28.dp), tint = DictTheme.palette.text)
+                if (selectedPage == 0) GlassIconButton(onClick = { if (enabled) onPickDirectory(false) }, size = 44.dp) {
+                    Icon(MiuixIcons.Symbol.MoveFile.toImageVector(weight = SymbolWeights.Medium),
+                        "选择解压路径", Modifier.size(28.dp), tint = if (enabled) DictTheme.palette.text else DictTheme.palette.text2)
                 } else GlassIconButton(onClick = { if (enabled) onPickDirectory(true) }, size = 44.dp) {
                     Icon(MiuixIcons.Symbol.MoveFile.toImageVector(weight = SymbolWeights.Medium),
                         "选择本地文件夹", Modifier.size(28.dp), tint = if (enabled) DictTheme.palette.text else DictTheme.palette.text2)
@@ -159,18 +159,28 @@ fun CloudScreen(
         if (selectedPage == 0) {
             CloudPanel("解压路径") {
                 CloudHint(if (targetSelected) directoryLabel(state.profile.targetTree) else "尚未选择文件夹")
-                CloudAction(if (targetSelected) "更改解压路径" else "选择解压路径", enabled) { onPickDirectory(false) }
                 CloudHint("同名文件直接覆盖，不备份、不可恢复；运行数据除外。")
             }
             CloudBusyLine(state, viewModel)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("下载任务", modifier = Modifier.weight(1f), color = DictTheme.palette.text, fontWeight = FontWeight.Bold)
-                TextButton("批量下载（${state.selectedDownloadIds.size}）",
-                    enabled = enabled && targetSelected && state.selectedDownloadIds.isNotEmpty(),
-                    colors = ButtonDefaults.textButtonColorsPrimary(), onClick = viewModel::downloadSelectedTasks)
+            val batchEnabled = enabled && targetSelected && state.selectedDownloadIds.isNotEmpty()
+            Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 24.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("下载任务", modifier = Modifier.weight(1f).clickable(
+                    interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled,
+                    onClick = { viewModel.addDownloadTask()?.let { expandedTaskId = it } },
+                ).semantics { contentDescription = "新增任务" }.padding(vertical = 12.dp),
+                    color = DictTheme.palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                IconButton(onClick = viewModel::downloadSelectedTasks, enabled = batchEnabled,
+                    modifier = Modifier.semantics {
+                        contentDescription = "批量下载（${state.selectedDownloadIds.size}）"
+                        if (!batchEnabled) disabled()
+                    }) {
+                    Icon(MiuixIcons.Symbol.Download.toImageVector(weight = SymbolWeights.Medium), null,
+                        Modifier.size(24.dp), tint = if (batchEnabled) DictTheme.palette.accent else DictTheme.palette.text2)
+                }
             }
             if (state.profile.downloadTasks.isEmpty()) {
-                CloudHint("点击右上角＋创建任务", Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+                CloudHint("点击“下载任务”标题创建任务", Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
             }
             state.profile.downloadTasks.forEach { task ->
                 key(task.id) {
@@ -243,7 +253,8 @@ fun CloudScreen(
     }
     state.error?.let { message ->
         OverlayDialog(show = true, title = "操作失败", summary = message, onDismissRequest = viewModel::dismissError) {
-            TextButton("知道了", onClick = viewModel::dismissError, modifier = Modifier.fillMaxWidth())
+            TextButton("知道了", onClick = viewModel::dismissError, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.textButtonColorsPrimary())
         }
     }
 }
@@ -259,6 +270,7 @@ private fun DownloadTaskCard(
     onDelete: () -> Unit,
 ) {
     val p = DictTheme.palette
+    val downloadEnabled = enabled && state.profile.targetTree.isNotEmpty() && task.url.isNotBlank()
     val requester = remember { BringIntoViewRequester() }
     val interactionSource = remember { MutableInteractionSource() }
     val sinkFeedback = remember { SinkFeedback() }
@@ -284,6 +296,14 @@ private fun DownloadTaskCard(
                     if (task.url.isNotEmpty()) Text(task.url.substringBefore('?'), fontSize = 11.sp, color = p.text2,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                IconButton(onClick = { viewModel.downloadTask(task.id) }, enabled = downloadEnabled,
+                    modifier = Modifier.semantics {
+                        contentDescription = "下载任务:${task.id}"
+                        if (!downloadEnabled) disabled()
+                    }) {
+                    Icon(MiuixIcons.Symbol.Download.toImageVector(weight = SymbolWeights.Medium), null,
+                        Modifier.size(20.dp), tint = if (downloadEnabled) p.accent else p.text2)
+                }
                 IconButton(onClick = { if (enabled) onDelete() }) {
                     Icon(MiuixIcons.Symbol.Delete.toImageVector(), "删除任务:${task.id}", Modifier.size(20.dp), tint = if (enabled) p.text else p.text2)
                 }
@@ -296,17 +316,8 @@ private fun DownloadTaskCard(
                 CloudField("下载链接", task.url, enabled, description = "任务下载链接") { value ->
                     viewModel.updateDownloadTask(task.id) { it.copy(url = value) }
                 }
-                CloudField("保存文件名（可留空）", task.fileName, enabled, description = "任务保存文件名") { value ->
-                    viewModel.updateDownloadTask(task.id) { it.copy(fileName = value) }
-                }
             }
             if (expanded) state.downloadProgress[task.id]?.takeIf { it.phase != DownloadPhase.COMPLETE }?.let { DownloadWriteDetails(it) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                TextButton("下载", enabled = enabled && state.profile.targetTree.isNotEmpty() && task.url.isNotBlank(),
-                    onClick = { viewModel.downloadTask(task.id) }, colors = ButtonDefaults.textButtonColorsPrimary(),
-                    minHeight = ButtonDefaults.MinHeight - 5.dp,
-                    insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.5.dp))
-            }
         }
     }
 }
@@ -343,7 +354,6 @@ private fun DownloadProgress(id: String, progress: DownloadTaskProgress) {
 
 @Composable
 private fun DownloadWriteDetails(progress: DownloadTaskProgress) {
-    if (progress.targetTree.isNotBlank()) CloudHint("写入目录：${directoryLabel(progress.targetTree)}")
     if (progress.possiblyIncompletePaths.isNotEmpty()) CloudHint("已写入的文件不会撤销；可能未完整写入的文件请人工核对，勿盲目重试。")
     DownloadResultPaths("已验证写入", progress.completedPaths)
     DownloadResultPaths("可能未完整写入", progress.possiblyIncompletePaths)
