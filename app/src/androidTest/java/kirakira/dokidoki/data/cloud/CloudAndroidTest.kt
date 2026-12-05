@@ -4,6 +4,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.unit.dp
 import android.graphics.Color
 import android.os.SystemClock
+import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
@@ -365,7 +367,27 @@ class CloudAndroidTest {
             throw AssertionError("UI target missing: $selector")
         }
         fun click(text: String) { show(By.text(text)).click(); device.waitForIdle() }
-        fun field(description: String, value: String) { show(By.desc(description)).text = value }
+        fun nodes(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {
+            yield(node)
+            for (index in 0 until node.childCount) node.getChild(index)?.let { yieldAll(nodes(it)) }
+        }
+        fun editor(description: String): AccessibilityNodeInfo {
+            show(By.desc(description))
+            val root = requireNotNull(instrumentation.uiAutomation.rootInActiveWindow)
+            val label = requireNotNull(nodes(root).firstOrNull { it.contentDescription?.toString() == description }) {
+                "Field label missing: $description"
+            }
+            // A description can be a child of Compose's editable action node, not the input itself.
+            return requireNotNull(generateSequence(label) { it.parent }.firstOrNull { it.isEditable }
+                ?: nodes(label).firstOrNull { it.isEditable }) { "Editable field missing: $description" }
+        }
+        fun fieldText(description: String): String = editor(description).text?.toString().orEmpty()
+        fun field(description: String, value: String) {
+            val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
+            assertTrue("Field must accept text: $description",
+                editor(description).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments))
+            device.waitForIdle()
+        }
         fun toggleTask(id: String) { show(By.desc("选择任务:$id")).click(); device.waitForIdle() }
         fun assertButtonDisabled(text: String) {
             // Compose exposes label/role as children; availability belongs to the nearest click receiver.
@@ -374,7 +396,7 @@ class CloudAndroidTest {
             assertFalse("Button must be disabled: $text", button!!.isEnabled)
         }
         fun assertMaskedToken(description: String, expected: String) {
-            val actual = show(By.desc(description)).text.orEmpty()
+            val actual = fieldText(description)
             assertTrue("Saved token must populate a nonempty masked field", actual.isNotEmpty())
             assertNotEquals(expected, actual)
         }
@@ -424,7 +446,7 @@ class CloudAndroidTest {
                 show(By.desc("收起任务:$first")).click()
                 assertTrue(device.wait(Until.gone(By.desc("任务名称")), 5_000))
                 show(By.desc("展开任务:$first")).click()
-                assertEquals("界面持久化任务", show(By.desc("任务名称")).text)
+                assertEquals("界面持久化任务", fieldText("任务名称"))
                 show(By.desc("收起任务:$first")).click()
                 show(By.desc("新增任务")).click()
                 field("任务名称", "第二任务")
@@ -462,7 +484,7 @@ class CloudAndroidTest {
                 assertNotNull(show(By.text("GitHub Token")))
                 assertFalse(device.hasObject(By.text("上传 GitHub Token")))
                 assertNotNull(show(By.text("仓库（owner/repo）")))
-                assertEquals("Download token must never populate upload", "", show(By.desc("上传 Token输入")).text.orEmpty())
+                assertEquals("Download token must never populate upload", "", fieldText("上传 Token输入"))
                 val replacement = "sample-independent-upload-token"
                 field("上传 Token输入", replacement)
                 await("independent encrypted upload token save") {
@@ -493,7 +515,7 @@ class CloudAndroidTest {
                     }.getOrDefault(false)
                 }
                 click("上传")
-                assertEquals("", show(By.desc("上传 Token输入")).text.orEmpty())
+                assertEquals("", fieldText("上传 Token输入"))
                 field("上传 Token输入", replacement)
                 await("two credentials persisted before recreation") {
                     !models.single().state.value.saving && runCatching {
@@ -534,6 +556,7 @@ class CloudAndroidTest {
             downloadProgress = mapOf(task.id to DownloadTaskProgress(phase = DownloadPhase.DOWNLOADING,
                 downloadedBytes = 1_572_864, totalBytes = 4_194_304))))
         val device = UiDevice.getInstance(instrumentation)
+        device.wakeUp(); device.executeShellCommand("wm dismiss-keyguard"); device.pressHome(); device.waitForIdle()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
@@ -544,6 +567,7 @@ class CloudAndroidTest {
                 }
             }
             try {
+                assertNotNull(device.wait(Until.findObject(By.text("下载任务")), 10_000))
                 repeat(3) {
                     if (!device.hasObject(By.text("1.50 MiB / 4.00 MiB"))) {
                         device.swipe(device.displayWidth / 2, device.displayHeight * 8 / 10,
