@@ -43,7 +43,9 @@ class CloudAndroidTest {
             val target = File(context.noBackupFilesDir, it)
             check(!target.exists() || target.delete())
         }
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("kirakira.cloud.token.v1") }
+        KeyStore.getInstance("AndroidKeyStore").apply {
+            load(null); deleteEntry("kirakira.cloud.token.v1"); deleteEntry("kirakira.cloud.download.token.v1")
+        }
     }
     @After fun finishWrites() {
         File(context.noBackupFilesDir, "cloud-profile-v1.json.new").let { if (it.isDirectory) it.delete() }
@@ -220,6 +222,60 @@ class CloudAndroidTest {
             }.getOrDefault(false)
         }
         assertEquals(vm.state.value.profile.downloadTasks, model().state.value.profile.downloadTasks)
+    }
+
+    @Test fun tokenSlotsUseSeparateKeysAndClearingOneCannotRemoveOrResurrectTheOther() {
+        val download = "sample-download-only-credential"
+        CloudPreferences(context).save(CloudProfile(), token, download)
+        assertEquals(token, saved().token); assertEquals(download, saved().downloadToken)
+        assertFalse(file.readText().contains(token)); assertFalse(file.readText().contains(download))
+        val vm = model()
+        main { vm.updateToken(""); vm.addDownloadTask(); vm.flushConfigurationNow() }
+        await("clear upload only") {
+            !vm.state.value.saving && runCatching { saved().let { it.token.isEmpty() && it.downloadToken == download } }.getOrDefault(false)
+        }
+        KeyStore.getInstance("AndroidKeyStore").apply {
+            load(null)
+            assertFalse(containsAlias("kirakira.cloud.token.v1"))
+            assertTrue(containsAlias("kirakira.cloud.download.token.v1"))
+        }
+        assertEquals(download, model().downloadTokenInputValue())
+        main { vm.updateToken("sample-new-upload"); vm.updateDownloadToken(""); vm.flushConfigurationNow() }
+        await("clear download only") {
+            !vm.state.value.saving && runCatching { saved().let { it.token == "sample-new-upload" && it.downloadToken.isEmpty() } }.getOrDefault(false)
+        }
+        KeyStore.getInstance("AndroidKeyStore").apply {
+            load(null)
+            assertTrue(containsAlias("kirakira.cloud.token.v1"))
+            assertFalse(containsAlias("kirakira.cloud.download.token.v1"))
+        }
+        assertEquals("sample-new-upload", model().tokenInputValue())
+        assertEquals("", model().downloadTokenInputValue())
+    }
+
+    @Test fun legacySingleEncryptedCredentialIsKeptForUploadAndNeverCopiedToDownload() {
+        CloudPreferences(context).save(CloudProfile(), token) // Provision the original upload alias.
+        val alias = "kirakira.cloud.token.v1"
+        val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null) as javax.crypto.SecretKey
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            updateAAD(alias.toByteArray(Charsets.UTF_8))
+        }
+        // Exact original single-slot format, not a new-format round trip masquerading as migration.
+        val legacy = JSONObject().put("repository", "owner/legacy")
+            .put("iv", android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
+            .put("token", android.util.Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), android.util.Base64.NO_WRAP))
+        file.writeText(legacy.toString())
+        val vm = model()
+        assertEquals(token, vm.tokenInputValue()); assertEquals("", vm.downloadTokenInputValue())
+        assertTrue(vm.state.value.tokenSaved); assertFalse(vm.state.value.downloadTokenSaved)
+        main { vm.updateDownloadToken("sample-new-download"); vm.flushConfigurationNow() }
+        await("legacy upload plus explicit download") {
+            !vm.state.value.saving && runCatching { saved().let {
+                it.token == token && it.downloadToken == "sample-new-download" && it.profile.repository == "owner/legacy"
+            } }.getOrDefault(false)
+        }
+        assertFalse(file.readText().contains(token)); assertFalse(file.readText().contains("sample-new-download"))
     }
 
     private fun captureScreen(device: UiDevice, name: String) {

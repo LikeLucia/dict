@@ -82,7 +82,7 @@ fun CloudScreen(
     var uploadToken by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<DownloadTask?>(null) }
     var conflictConfirmed by remember(state.upload) { mutableStateOf(false) }
-    val enabled = state.configurationReady && !state.loading && !state.busy
+    val enabled = (if (selectedPage == 0) state.downloadConfigurationReady else state.configurationReady) && !state.loading && !state.busy
     val targetSelected = state.profile.targetTree.isNotEmpty()
     val dirty = draft.repository != state.profile.repository || draft.branch != state.profile.branch || draft.directory != state.profile.directory
     val context = LocalContext.current
