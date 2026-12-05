@@ -370,7 +370,10 @@ class CloudAndroidTest {
         fun assertButtonDisabled(text: String) {
             // Find the explicitly merged action node, not an enabled Text child or a platform class alias.
             val button = show(By.desc(text))
-            assertFalse("Button must be disabled: $text", button.isEnabled)
+            if (button.isEnabled) {
+                val hierarchy = java.io.ByteArrayOutputStream().also { device.dumpWindowHierarchy(it) }.toString("UTF-8")
+                throw AssertionError("Button must be disabled: $text; hierarchy=$hierarchy")
+            }
         }
         fun assertMaskedToken(description: String, expected: String) {
             val actual = show(By.desc(description)).text.orEmpty()
