@@ -277,6 +277,17 @@ class CloudAndroidTest {
                 }
                 val first = saved().profile.downloadTasks.single().id
                 captureScreen(device, "cloud-editor.png")
+                // A precomposed, hidden cloud page must not consume the active settings page Back.
+                scenario.onActivity { ViewModelProvider(it)[MainViewModel::class.java].selectTab(4) }
+                device.waitForIdle()
+                device.pressBack()
+                await("active page receives Back") {
+                    var tab = -1
+                    scenario.onActivity { tab = ViewModelProvider(it)[MainViewModel::class.java].state.value.selectedTab }
+                    tab == 0
+                }
+                scenario.onActivity { ViewModelProvider(it)[MainViewModel::class.java].selectTab(3) }
+                device.waitForIdle()
                 show(By.desc("收起任务:$first")).click()
                 assertTrue(device.wait(Until.gone(By.desc("任务名称")), 5_000))
                 show(By.desc("展开任务:$first")).click()

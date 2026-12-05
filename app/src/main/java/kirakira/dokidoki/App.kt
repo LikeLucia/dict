@@ -410,7 +410,7 @@ fun DictApp(viewModel: MainViewModel, cloudViewModel: kirakira.dokidoki.data.clo
                                                     )
 
                                                     3 -> kirakira.dokidoki.ui.screens.CloudScreen(
-                                                        state = cloudState, viewModel = cloudViewModel,
+                                                        state = cloudState, viewModel = cloudViewModel, isActive = isActive,
                                                         onPickDirectory = { source ->
                                                             if (source) cloudSourceLauncher.launch(null) else cloudTargetLauncher.launch(null)
                                                         },

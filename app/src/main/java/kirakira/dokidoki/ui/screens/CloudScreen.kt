@@ -70,6 +70,7 @@ fun CloudScreen(
     onPickDirectory: (Boolean) -> Unit,
     onExportPackage: () -> Unit,
     bottomPadding: Dp,
+    isActive: Boolean = true,
 ) {
     var page by rememberSaveable { mutableIntStateOf(0) }
     var expandedTaskId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -92,7 +93,7 @@ fun CloudScreen(
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer); viewModel.flushConfigurationNow() }
     }
-    BackHandler(enabled = selectedPage == 0 && expandedTaskId != null) {
+    BackHandler(enabled = isActive && selectedPage == 0 && expandedTaskId != null) {
         viewModel.flushConfigurationNow(); expandedTaskId = null
     }
     // Both tabs edit one credential. Loading/masking a saved value is never a token edit.
