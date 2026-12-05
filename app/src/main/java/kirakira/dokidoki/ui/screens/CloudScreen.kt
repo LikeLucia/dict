@@ -301,6 +301,7 @@ private fun DownloadTaskCard(
                     viewModel.updateDownloadTask(task.id) { it.copy(fileName = value) }
                 }
             }
+            if (expanded) state.downloadProgress[task.id]?.let { DownloadWriteDetails(it) }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 CloudHint(if (expanded) if (state.saving) "正在保存…" else "自动保存" else "展开卡片编辑", Modifier.weight(1f))
                 if (expanded) TextButton("收起", onClick = onToggleExpanded)
@@ -339,6 +340,31 @@ private fun DownloadProgress(id: String, progress: DownloadTaskProgress) {
         CloudHint("${downloadBytes(progress.downloadedBytes)} / ${progress.totalBytes?.let(::downloadBytes) ?: "总大小未知"}")
     }
     if (progress.message.isNotBlank()) CloudHint(progress.message)
+}
+
+@Composable
+private fun DownloadWriteDetails(progress: DownloadTaskProgress) {
+    if (progress.targetTree.isNotBlank()) CloudHint("写入目录：${directoryLabel(progress.targetTree)}")
+    if (progress.possiblyIncompletePaths.isNotEmpty()) CloudHint("已写入的文件不会撤销；可能未完整写入的文件请人工核对，勿盲目重试。")
+    DownloadResultPaths("已验证写入", progress.completedPaths)
+    DownloadResultPaths("可能未完整写入", progress.possiblyIncompletePaths)
+    DownloadResultPaths("已保护并跳过", progress.skippedPaths)
+    DownloadResultPaths("已创建目录", progress.createdDirectories)
+}
+
+@Composable
+private fun DownloadResultPaths(title: String, paths: List<String>) {
+    if (paths.isEmpty()) return
+    var page by remember(paths) { mutableIntStateOf(0) }
+    val pageCount = (paths.size + 19) / 20
+    val current = page.coerceIn(0, pageCount - 1)
+    CloudHint("$title（${paths.size}）")
+    paths.drop(current * 20).take(20).forEach { CloudHint(it) }
+    if (pageCount > 1) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton("上一页", enabled = current > 0, onClick = { page = current - 1 })
+        CloudHint("${current + 1} / $pageCount", Modifier.weight(1f))
+        TextButton("下一页", enabled = current + 1 < pageCount, onClick = { page = current + 1 })
+    }
 }
 
 private fun downloadBytes(bytes: Long): String {
