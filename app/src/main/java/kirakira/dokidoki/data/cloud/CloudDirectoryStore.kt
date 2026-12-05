@@ -126,6 +126,7 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
     fun preview(tree: Uri, files: Map<String, File>, check: () -> Unit): InstallPlan {
         if (files.isEmpty() || files.size > CloudChecks.MAX_FILES) throw CloudException("待写入文件为空或数量超限")
         val existing = inventory(tree, false, check)
+        SyncDecisions.checkPaths(files.keys, existing.filterValues { !it.directory }.keys, existing.filterValues { it.directory }.keys)
         val caseNames = existing.keys.associateBy { it.lowercase(Locale.ROOT) }
         val expected = linkedMapOf<String, Stamp?>()
         val added = mutableListOf<String>()
@@ -170,9 +171,10 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         val backups = linkedMapOf<String, File>()
         val manifest = JSONObject().put("targetTree", plan.tree.toString())
         val originals = JSONObject()
+        try {
         for (path in plan.overwritten) {
             check()
-            val file = File(backup, path)
+            val file = File(File(backup, "files"), path)
             if (!file.parentFile!!.isDirectory && !file.parentFile!!.mkdirs()) throw CloudException("备份目录创建失败，未写入目标")
             val saved = (resolver.openInputStream(before.getValue(path).uri) ?: throw CloudException("备份读取失败，未写入目标")).use { input ->
                 file.outputStream().use { output -> transfer(input, output, CloudChecks.MAX_DOWNLOAD_BYTES, check) }
@@ -183,9 +185,16 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         }
         // A recovery record remains even when a provider cannot finish rollback.
         File(backup, "restore.json").writeText(manifest.put("originalFiles", originals).toString(), Charsets.UTF_8)
+        } catch (error: Exception) {
+            // No target has been opened. Mark incomplete evidence, never advertise it as a restorable set.
+            runCatching { File(backup, "INCOMPLETE").writeText("Backup preparation failed before target writes") }
+            throw CloudException("备份准备失败，未写入任何目标文件；不完整备份不计入可导出的恢复集")
+        }
         val directories = before.filterValues { it.directory }.mapValues { it.value.uri }.toMutableMap()
         directories[""] = root(plan.tree)
-        val created = mutableListOf<Uri>()
+        val createdFiles = linkedMapOf<Uri, String>()
+        val createdDirectories = mutableListOf<Uri>()
+        val written = linkedMapOf<String, Stamp>()
         val touched = mutableListOf<Pair<String, Uri>>()
         try {
             for ((path, file) in plan.files) {
@@ -196,10 +205,10 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
                     val next = if (prefix.isEmpty()) name else "$prefix/$name"
                     if (next !in directories) {
                         val parent = directories.getValue(prefix)
-                        if (children(plan.tree, parent).containsKey(name)) throw CloudException("写入时目录结构已变化")
+                        if (children(plan.tree, parent).keys.any { it.equals(name, true) }) throw CloudException("写入时目录结构已变化")
                         val made = DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name)
                             ?: throw CloudException("目标目录创建失败")
-                        created += made
+                        createdDirectories += made
                         val actual = children(plan.tree, parent)[name]
                         if (actual?.uri != made || !actual.directory) throw CloudException("目录提供方更改了目录名")
                         directories[next] = made
@@ -208,15 +217,18 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
                 }
                 val parent = directories.getValue(prefix)
                 val name = parts.last()
-                val current = children(plan.tree, parent)[name]
+                val siblings = children(plan.tree, parent)
+                if (siblings.keys.any { it.equals(name, true) && it != name }) throw CloudException("写入时出现大小写冲突")
+                val current = siblings[name]
                 if (current?.directory == true || current?.let { stamp(it.uri, check) } != plan.expected[path]) {
                     throw CloudException("目标文件在写入前变化，已停止并尝试恢复")
                 }
                 val target = current?.uri ?: DocumentsContract.createDocument(resolver, parent, "application/octet-stream", name)
                     ?.also { made ->
-                        created += made
+                        createdFiles[made] = path
                         if (children(plan.tree, parent)[name]?.uri != made) throw CloudException("目录提供方更改了文件名")
                     } ?: throw CloudException("目标文件创建失败")
+                written[path] = Stamp(file.length(), SafePackage.sha256(file))
                 touched += path to target // Record BEFORE opening a stream that may truncate the file.
                 (resolver.openOutputStream(target, "wt") ?: throw CloudException("目标文件不可写")).use { output ->
                     file.inputStream().use { input -> transfer(input, output, CloudChecks.MAX_DOWNLOAD_BYTES, check) }
@@ -231,19 +243,29 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
             for ((path, uri) in touched.asReversed()) {
                 val saved = backups[path] ?: continue
                 try {
+                    val current = stamp(uri) {}
+                    if (current == plan.expected[path]) continue // Original content is already intact.
+                    if (current != written[path]) { failed += path; continue } // Never overwrite another app's new edit.
                     (resolver.openOutputStream(uri, "wt") ?: throw CloudException("恢复不可写")).use { output -> saved.inputStream().use { it.copyTo(output) } }
                     if (stamp(uri) {} != plan.expected[path]) failed += path
                 } catch (_: Exception) { failed += path }
             }
-            for (uri in created.asReversed()) {
+            for ((uri, path) in createdFiles.entries.toList().asReversed()) {
                 try {
-                    // Never recursively remove a created directory that acquired someone else's files.
-                    val emptyDirectory = directories.values.contains(uri) && children(plan.tree, uri).isNotEmpty()
-                    if (emptyDirectory || !DocumentsContract.deleteDocument(resolver, uri)) failed += "新增项"
-                } catch (_: Exception) { failed += "新增项" }
+                    if (written[path] == null || stamp(uri) {} != written[path] || !DocumentsContract.deleteDocument(resolver, uri)) failed += path
+                } catch (_: Exception) { failed += path }
+            }
+            for (uri in createdDirectories.asReversed()) {
+                try {
+                    if (children(plan.tree, uri).isNotEmpty() || !DocumentsContract.deleteDocument(resolver, uri)) failed += "新增目录"
+                } catch (_: Exception) { failed += "新增目录" }
+            }
+            runCatching {
+                File(backup, "outcome.json").writeText(JSONObject().put("status", if (failed.isEmpty()) "rolled_back" else "partial")
+                    .put("unrestored", org.json.JSONArray(failed.distinct())).put("touched", org.json.JSONArray(touched.map { it.first })).toString())
             }
             throw CloudException(if (failed.isEmpty()) "写入未完成，已恢复原文件并撤销新增项；恢复备份仍保留" else
-                "写入部分失败，仍有${failed.size}项未恢复；请导出恢复备份并人工处理，不要直接重试")
+                "写入部分失败，未恢复：" + failed.distinct().take(20).joinToString("、") + "；完整清单在恢复备份outcome.json中，请人工处理，不要直接重试")
         }
     }
 }

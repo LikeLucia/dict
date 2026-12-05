@@ -30,7 +30,7 @@ data class CloudProfile(
     val lastCommit: String = "",
 ) {
     fun location() = GitHubLocation(repository.trim(), branch.trim(), directory.trim())
-    fun targetKey() = listOf(repository.trim().lowercase(), branch.trim(), directory.trim(), sourceTree).joinToString("\n")
+    fun targetKey() = listOf(repository.trim().lowercase(java.util.Locale.ROOT), branch.trim(), directory.trim(), sourceTree).joinToString("\n")
 }
 
 internal class CloudPreferences(context: Context) {
@@ -38,7 +38,7 @@ internal class CloudPreferences(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "cloud-profile-v1.json"))
     private val alias = "kirakira.cloud.token.v1"
 
-    data class Saved(val profile: CloudProfile, val token: String)
+    data class Saved(val profile: CloudProfile, val token: String, val error: String? = null)
 
     fun load(): Saved {
         if (!file.baseFile.exists()) return Saved(CloudProfile(), "")
@@ -62,7 +62,7 @@ internal class CloudPreferences(context: Context) {
             return Saved(profile, token)
         } catch (_: Exception) {
             // Keep the profile; do not silently turn an unreadable credential into a valid login.
-            throw CloudException("Token无法解密，请清除并重新设置；方案文件未改动")
+            return Saved(profile, "", "Token无法解密，请清除并重新设置；连接配置和方案文件已保留")
         }
     }
 

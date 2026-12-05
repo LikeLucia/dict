@@ -62,9 +62,9 @@ class CloudViewModel(context: Context) : ViewModel() {
             try {
                 val saved = preferences.load()
                 token = saved.token
-                _state.update { it.copy(profile = saved.profile, tokenSaved = token.isNotEmpty()) }
+                _state.update { it.copy(profile = saved.profile, tokenSaved = token.isNotEmpty(), error = saved.error) }
             } finally {
-                _state.update { it.copy(loading = false, backups = backups.listFiles()?.count { it.isDirectory } ?: 0) }
+                _state.update { it.copy(loading = false, backups = backups.listFiles()?.count { File(it, "restore.json").isFile } ?: 0) }
             }
             status("仅手动联网；方案文件不会自动上传或加工")
         }
@@ -91,7 +91,7 @@ class CloudViewModel(context: Context) : ViewModel() {
                 _state.update { it.copy(error = message ?: "云端操作失败，请检查网络、目录授权和剩余空间") }
             } finally {
                 worker = null
-                _state.update { it.copy(busy = false, cancellable = true, backups = backups.listFiles()?.count { file -> file.isDirectory } ?: 0) }
+                _state.update { it.copy(busy = false, cancellable = true, backups = backups.listFiles()?.count { file -> File(file, "restore.json").isFile } ?: 0) }
             }
         }
     }
@@ -160,8 +160,12 @@ class CloudViewModel(context: Context) : ViewModel() {
         directories.verifySnapshot(Uri.parse(profile.sourceTree), uploadFiles, ::check)
         val result = connection.upload(profile.location(), uploadFiles, preview)
         val saved = profile.copy(lastTarget = profile.targetKey(), lastCommit = result.commit)
-        preferences.save(saved, token)
         _state.update { it.copy(profile = saved) }
+        try {
+            preferences.save(saved, token)
+        } catch (_: Exception) {
+            throw CloudException("远端已发布提交 ${result.commit.take(12)}，但本地基线保存失败；请刷新重新预览，不要盲目重传")
+        }
         status("仓库已同步 ${result.changedFiles} 个文件（${result.commit.take(12)}）；Actions/Release尚未确认，请另行查看")
     }
 
@@ -280,7 +284,9 @@ class CloudViewModel(context: Context) : ViewModel() {
 
     /** User-triggered SAF export only; credentials are never part of this archive. */
     fun exportTo(uri: Uri, recovery: Boolean = false) = launchOperation("导出ZIP") {
-        val files = if (recovery) backups.walkTopDown().filter { it.isFile }.associateBy { it.relativeTo(backups).invariantSeparatorsPath } else downloaded
+        val files = if (recovery) backups.listFiles().orEmpty().filter { File(it, "restore.json").isFile }
+            .flatMap { root -> root.walkTopDown().filter { it.isFile }.toList() }
+            .associateBy { it.relativeTo(backups).invariantSeparatorsPath } else downloaded
         if (files.isEmpty()) throw CloudException("没有可导出的暂存文件或恢复备份")
         val output = resolver.openOutputStream(uri, "wt") ?: throw CloudException("导出目标不可写")
         ZipOutputStream(output.buffered()).use { zip ->

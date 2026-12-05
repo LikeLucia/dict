@@ -160,7 +160,7 @@ fun CloudScreen(
                     CloudField("输入新Token（不回显）", token, enabled, secret = true) { token = it }
                     CloudAction("加密保存Token", enabled && token.isNotBlank()) { viewModel.saveToken(token); token = "" }
                     CloudAction("验证已保存的Token", enabled && state.tokenSaved, viewModel::verifyToken)
-                    CloudAction("清除Token", enabled && state.tokenSaved) { dialog = 3 }
+                    CloudAction("清除Token", enabled) { dialog = 3 }
                     CloudHint("公开下载：Token可选，用于提高额度。私有下载需Contents读取权限；同步需目标私有仓库Contents读写权限。建议使用仅选该仓库的fine-grained Token；App不上传工作流，不需要工作流写权限。Token及云端配置不进入普通导出或系统备份。")
                 }
                 CloudPanel("恢复与范围") {
