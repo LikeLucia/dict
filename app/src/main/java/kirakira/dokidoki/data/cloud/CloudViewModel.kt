@@ -221,11 +221,16 @@ class CloudViewModel(context: Context) : ViewModel() {
         } catch (error: Exception) { _state.update { it.copy(error = error.message ?: "无法添加任务") }; false }
     }
 
-    fun updateDownloadTask(task: DownloadTask) {
+    fun updateDownloadTask(task: DownloadTask) = updateDownloadTask(task.id) { task }
+
+    /** Resolve each field edit against current state, not a task captured before recomposition. */
+    fun updateDownloadTask(id: String, change: (DownloadTask) -> DownloadTask) {
         if (!_state.value.configurationReady || _state.value.busy) return
         try {
+            val old = configuration.current().profile.downloadTasks.singleOrNull { it.id == id } ?: return
+            val task = change(old)
+            require(task.id == id) { "任务标识不能修改" }
             DownloadTasks.checked(task)
-            val old = _state.value.profile.downloadTasks.singleOrNull { it.id == task.id } ?: return
             if (old.url != task.url || old.fileName != task.fileName) {
                 if (_state.value.assetTaskId == task.id) _state.update { it.copy(assets = emptyList(), assetTaskId = null) }
                 if (_state.value.packageTaskId == task.id) clearDownload()

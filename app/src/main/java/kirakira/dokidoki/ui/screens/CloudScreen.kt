@@ -231,9 +231,9 @@ fun DownloadTaskEditScreen(
         Spacer(Modifier.height(12.dp))
         CloudBusyLine(state, viewModel)
         CloudPanel("任务") {
-            CloudField("名称", task.name, enabled) { viewModel.updateDownloadTask(task.copy(name = it)) }
-            CloudField("下载链接", task.url, enabled) { viewModel.updateDownloadTask(task.copy(url = it)) }
-            CloudField("保存文件名（可留空）", task.fileName, enabled) { viewModel.updateDownloadTask(task.copy(fileName = it)) }
+            CloudField("名称", task.name, enabled) { value -> viewModel.updateDownloadTask(task.id) { it.copy(name = value) } }
+            CloudField("下载链接", task.url, enabled) { value -> viewModel.updateDownloadTask(task.id) { it.copy(url = value) } }
+            CloudField("保存文件名（可留空）", task.fileName, enabled) { value -> viewModel.updateDownloadTask(task.id) { it.copy(fileName = value) } }
             CloudHint(if (state.saving) "正在保存…" else "自动保存")
             CloudAction("下载", enabled && task.url.isNotBlank()) { viewModel.downloadTask(task.id); onBack() }
         }
