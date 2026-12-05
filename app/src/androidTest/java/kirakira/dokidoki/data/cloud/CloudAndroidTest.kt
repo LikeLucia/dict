@@ -254,6 +254,11 @@ class CloudAndroidTest {
         }
         fun click(text: String) { show(By.text(text)).click(); device.waitForIdle() }
         fun field(description: String, value: String) { show(By.desc(description)).text = value }
+        fun assertMaskedToken(expected: String) {
+            val actual = show(By.desc("GitHub Token输入")).text
+            assertTrue("Saved token must populate a nonempty masked field", actual.isNotEmpty())
+            assertNotEquals(expected, actual)
+        }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             try {
                 scenario.onActivity {
@@ -278,7 +283,11 @@ class CloudAndroidTest {
                 val first = saved().profile.downloadTasks.single().id
                 captureScreen(device, "cloud-editor.png")
                 // A precomposed, hidden cloud page must not consume the active settings page Back.
-                scenario.onActivity { ViewModelProvider(it)[MainViewModel::class.java].selectTab(4) }
+                scenario.onActivity {
+                    it.currentFocus?.clearFocus()
+                    it.window.insetsController?.hide(android.view.WindowInsets.Type.ime())
+                    ViewModelProvider(it)[MainViewModel::class.java].selectTab(4)
+                }
                 device.waitForIdle()
                 device.pressBack()
                 await("active page receives Back") {
@@ -317,11 +326,11 @@ class CloudAndroidTest {
                 await("encrypted automatic save") {
                     !models.single().state.value.saving && runCatching { saved().token == token }.getOrDefault(false)
                 }
-                assertNotEquals(token, show(By.desc("GitHub Token输入")).text)
+                assertMaskedToken(token)
                 assertFalse(file.readText().contains(token))
                 click("上传")
                 assertNotNull(show(By.text("仓库（owner/repo）")))
-                assertNotEquals(token, show(By.desc("GitHub Token输入")).text)
+                assertMaskedToken(token)
                 val replacement = "sample-shared-upload-token"
                 field("GitHub Token输入", replacement)
                 await("same credential updated on upload tab") {
@@ -329,7 +338,7 @@ class CloudAndroidTest {
                 }
                 click("下载")
                 assertEquals(replacement, models.single().tokenInputValue())
-                assertNotEquals(replacement, show(By.desc("GitHub Token输入")).text)
+                assertMaskedToken(replacement)
                 assertFalse(device.hasObject(By.text("连接")))
                 click("上传")
                 scenario.onActivity { ViewModelProvider(it)[MainViewModel::class.java].setThemeMode(ThemeMode.DARK) }
@@ -344,7 +353,7 @@ class CloudAndroidTest {
                 scenario.recreate()
                 assertNotNull(device.wait(Until.findObject(By.text("仓库（owner/repo）")), 5_000))
                 assertFalse(device.hasObject(By.text("解压路径"))); assertFalse(device.hasObject(By.text("连接")))
-                assertNotEquals(replacement, show(By.desc("GitHub Token输入")).text)
+                assertMaskedToken(replacement)
                 assertEquals(1, saved().profile.downloadTasks.size)
                 assertEquals("界面持久化任务", saved().profile.downloadTasks.first().name)
                 assertEquals(replacement, saved().token)
