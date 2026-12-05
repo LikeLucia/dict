@@ -1,5 +1,6 @@
 package kirakira.dokidoki.data.cloud
 
+import android.graphics.Color
 import android.os.SystemClock
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -12,6 +13,8 @@ import androidx.test.uiautomator.Until
 import java.io.File
 import java.security.KeyStore
 import kirakira.dokidoki.MainActivity
+import kirakira.dokidoki.data.MainViewModel
+import kirakira.dokidoki.data.ThemeMode
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -217,11 +220,24 @@ class CloudAndroidTest {
                 assertFalse(device.hasObject(By.textContains("验证Token"))); assertFalse(device.hasObject(By.textContains("清除Token")))
                 assertFalse(device.hasObject(By.text("加密保存Token")))
                 requireNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText")), 5_000)).text = token
-                await("encrypted automatic save") { runCatching { saved().token == token }.getOrDefault(false) }
+                await("encrypted automatic save") {
+                    !models.single().state.value.saving && runCatching { saved().token == token }.getOrDefault(false)
+                }
                 assertNotEquals(token, device.findObject(By.clazz("android.widget.EditText")).text)
-                device.executeShellCommand("cmd uimode night yes"); device.waitForIdle()
+                // App theme is independent of system ui-mode. Assert rendered pixels, not just a command result.
+                scenario.onActivity { ViewModelProvider(it)[MainViewModel::class.java].setThemeMode(ThemeMode.DARK) }
+                device.waitForIdle()
+                await("dark connection rendering") {
+                    instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
+                        try { Color.luminance(bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)) < 0.2f }
+                        finally { bitmap.recycle() }
+                    } ?: false
+                }
+                assertNotNull(device.wait(Until.findObject(By.text("GitHub连接")), 5_000))
                 capture("cloud-connection-dark.png")
-                scenario.recreate(); assertEquals(2, saved().profile.downloadTasks.size)
+                scenario.recreate()
+                assertNotNull(device.wait(Until.findObject(By.text("GitHub连接")), 5_000))
+                assertEquals(2, saved().profile.downloadTasks.size)
                 assertEquals("界面持久化任务", saved().profile.downloadTasks.first().name); assertEquals(token, saved().token)
             } catch (error: Throwable) {
                 runCatching { capture("cloud-failure.png") }
