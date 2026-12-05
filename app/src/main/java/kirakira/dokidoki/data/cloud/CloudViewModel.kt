@@ -61,7 +61,6 @@ class CloudViewModel(context: Context) : ViewModel() {
     private val configuration = LatestConfigurationWriter(Configuration(CloudProfile(), "")) { value ->
         if (!credentialWritable) throw CloudException("请先重新输入Token，原凭据不会被自动覆盖")
         preferences.save(value.profile, value.token)
-        if (value.token.isEmpty()) preferences.clearTokenKey()
     }
     // Independent IO owner: the final drain must survive viewModelScope cancellation.
     private val autoSave = ConfigurationAutosaver(::persistConfiguration, { error ->

@@ -38,7 +38,11 @@ internal class CloudPreferences(context: Context) {
 
     data class Saved(val profile: CloudProfile, val token: String, val error: String? = null)
 
-    fun load(): Saved {
+    // AtomicFile.openRead may discard .new; all instances must share the read/write lock.
+    fun load(): Saved = synchronized(storageLock) { loadLocked() }
+    fun save(profile: CloudProfile, token: String) = synchronized(storageLock) { saveLocked(profile, token) }
+
+    private fun loadLocked(): Saved {
         if (!file.baseFile.exists()) return Saved(CloudProfile(), "")
         val json = file.openRead().bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
         val download = DownloadProfileMigration.read(json)
@@ -65,7 +69,7 @@ internal class CloudPreferences(context: Context) {
         }
     }
 
-    fun save(profile: CloudProfile, token: String) {
+    private fun saveLocked(profile: CloudProfile, token: String) {
         val json = JSONObject().apply {
             put("repository", profile.repository); put("branch", profile.branch); put("directory", profile.directory)
             put("sourceTree", profile.sourceTree); put("targetTree", profile.targetTree)
@@ -81,20 +85,29 @@ internal class CloudPreferences(context: Context) {
             json.put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             json.put("token", Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP))
         }
+        val bytes = json.toString().toByteArray(Charsets.UTF_8)
         val output = file.startWrite()
         try {
-            output.write(json.toString().toByteArray(Charsets.UTF_8))
+            output.write(bytes)
             file.finishWrite(output)
+            // finishWrite logs rename/sync errors instead of throwing; verify publication before acknowledging it.
+            if (!file.baseFile.isFile || !file.baseFile.readBytes().contentEquals(bytes)) {
+                throw CloudException("自动保存未完成，请检查应用存储后重试")
+            }
         } catch (error: Throwable) {
             file.failWrite(output)
             throw error
         }
+        // Publication and key removal share the same lock, so a newer credential cannot lose its key.
+        if (token.isEmpty()) clearTokenKey()
     }
 
-    fun clearTokenKey() {
+    private fun clearTokenKey() {
         // Called only after an explicit token-clear has safely persisted the profile without a token.
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias) }
     }
+
+    private companion object { val storageLock = Any() }
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

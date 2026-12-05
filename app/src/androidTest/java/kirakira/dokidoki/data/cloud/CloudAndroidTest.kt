@@ -12,6 +12,9 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
 import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kirakira.dokidoki.MainActivity
 import kirakira.dokidoki.data.MainViewModel
 import kirakira.dokidoki.data.ThemeMode
@@ -135,6 +138,60 @@ class CloudAndroidTest {
         main { next.state.value.profile.downloadTasks.toList().forEach { next.deleteDownloadTask(it.id) }; owners.last().clear() }
         await("empty task array") { runCatching { JSONObject(file.readText()).getJSONArray("downloadTasks").length() == 0 }.getOrDefault(false) }
         assertTrue(model().state.value.profile.downloadTasks.isEmpty())
+    }
+
+    @Test fun concurrentPreferenceReadersCannotDiscardInFlightSaves() {
+        val profile = CloudProfile(downloadTasks = List(24) { index ->
+            DownloadTask("concurrent-$index", "并发任务 $index", "https://example.com/$index?padding=" + "a".repeat(4096))
+        })
+        CloudPreferences(context).save(profile, token)
+        val pool = Executors.newFixedThreadPool(3)
+        val start = CountDownLatch(1)
+        try {
+            val writer = pool.submit {
+                start.await()
+                repeat(24) { index ->
+                    CloudPreferences(context).save(profile.copy(repository = "owner/repo-$index"), token)
+                    Thread.yield()
+                }
+            }
+            val readers = List(2) { pool.submit {
+                start.await()
+                repeat(60) {
+                    val value = saved()
+                    assertNull(value.error); assertEquals(token, value.token)
+                    assertEquals(24, value.profile.downloadTasks.size)
+                    Thread.yield()
+                }
+            } }
+            start.countDown()
+            (readers + writer).forEach { it.get(30, TimeUnit.SECONDS) }
+            assertEquals("owner/repo-23", saved().profile.repository)
+            assertEquals(profile.downloadTasks, saved().profile.downloadTasks)
+        } finally {
+            start.countDown(); pool.shutdownNow()
+            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun failedAtomicPublicationKeepsLatestConfigurationPendingUntilRetry() {
+        val vm = model()
+        assertTrue(file.mkdir())
+        val blocker = File(file, "blocker").apply { writeText("test-owned publication blocker") }
+        try {
+            main { vm.updateToken(token); vm.addDownloadTasks("https://example.com/after-rename-failure"); vm.prepareUpload() }
+            await("publication failure") { !vm.state.value.busy && vm.state.value.error != null }
+            assertTrue(vm.state.value.error.orEmpty().contains("自动保存"))
+            assertTrue(vm.state.value.saving); assertTrue(blocker.isFile)
+        } finally {
+            assertTrue(blocker.delete()); assertTrue(file.delete())
+        }
+        main { vm.dismissError(); vm.flushConfigurationNow() }
+        await("retry after publication failure") {
+            !vm.state.value.saving && runCatching {
+                saved().let { it.token == token && it.profile.downloadTasks.single().url == "https://example.com/after-rename-failure" }
+            }.getOrDefault(false)
+        }
     }
 
     @Test fun rapidTaskFieldEditsPreserveAllValuesWithoutRecomposition() {
