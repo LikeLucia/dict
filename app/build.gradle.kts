@@ -36,12 +36,17 @@ android {
     defaultConfig {
         applicationId = if (cloudPreviewBuild) "kirakira.dokidoki.cloudpreview" else "kirakira.dokidoki"
         manifestPlaceholders["appLabel"] = if (cloudPreviewBuild) "kirakira 云端预览" else "kirakira"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 33
         targetSdk = 37
         versionCode = buildVersionCode
         versionName = buildVersionName
         ndk {
             abiFilters += listOf("arm64-v8a")
+            // CI emulator only; signed Release builds remain ARM64-only.
+            if (providers.environmentVariable("CLOUD_EMULATOR_TEST").orNull == "true") {
+                abiFilters += "x86_64"
+            }
         }
     }
 
@@ -105,6 +110,11 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.5.0-alpha22")
     implementation("io.github.kyant0:shapes:1.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 
     testImplementation("junit:junit:4.13.2")
     // Real JSON for JVM protocol simulations; Android uses its platform org.json implementation.

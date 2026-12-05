@@ -1,0 +1,65 @@
+name: Cloud Android tests
+
+on:
+  push:
+    branches: [feature/github-scheme-sync]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-android-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android-cloud:
+    if: github.ref == 'refs/heads/feature/github-scheme-sync'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUD_PREVIEW_BUILD: "true"
+      CLOUD_EMULATOR_TEST: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Install compile SDK
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-37.2" "build-tools;37.0.0"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test real Android cloud storage and UI (no signing secrets)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            ./gradlew :app:connectedDebugAndroidTest --no-daemon
+            adb pull /sdcard/Android/data/kirakira.dokidoki.cloudpreview/files/cloud-editor.png app/build/cloud-editor.png
+            adb pull /sdcard/Android/data/kirakira.dokidoki.cloudpreview/files/cloud-downloads.png app/build/cloud-downloads.png
+            adb pull /sdcard/Android/data/kirakira.dokidoki.cloudpreview/files/cloud-connection-dark.png app/build/cloud-connection-dark.png
+      - name: Upload Android reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cloud-android-reports-${{ github.run_id }}
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+            app/build/cloud-*.png
+          if-no-files-found: warn
