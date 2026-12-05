@@ -136,6 +136,7 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         val accepted = linkedMapOf<String, File>()
         var unchanged = 0
         var total = 0L
+        var originalTotal = 0L
         for ((path, file) in files.toSortedMap()) {
             check()
             SafePackage.safeRelativePath(path)
@@ -155,6 +156,8 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
             total += file.length()
             if (!file.isFile || total > CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("待安装文件不可读或总大小超过512MiB")
             val old = existing[path]?.let { stamp(it.uri, check) }
+            originalTotal += old?.bytes ?: 0L
+            if (originalTotal > CloudChecks.MAX_DOWNLOAD_BYTES) throw CloudException("本次原文件备份超过512MiB，请分批选择范围")
             if (old?.sha256 == sha && old.bytes == file.length()) { unchanged++; continue }
             expected[path] = old
             accepted[path] = file
@@ -186,6 +189,7 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         }
         // A recovery record remains even when a provider cannot finish rollback.
         File(backup, "restore.json").writeText(manifest.put("originalFiles", originals).toString(), Charsets.UTF_8)
+        if (!File(backup, "READY").createNewFile()) throw CloudException("恢复集完整标记创建失败，未写入目标")
         } catch (error: Exception) {
             // No target has been opened. Mark incomplete evidence, never advertise it as a restorable set.
             runCatching { File(backup, "INCOMPLETE").writeText("Backup preparation failed before target writes") }

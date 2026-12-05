@@ -69,7 +69,7 @@ class CloudViewModel(context: Context) : ViewModel() {
                 token = saved.token
                 _state.update { it.copy(profile = saved.profile, tokenSaved = token.isNotEmpty(), error = saved.error, configurationReady = true) }
             } finally {
-                _state.update { it.copy(loading = false, backups = backups.listFiles()?.count { File(it, "restore.json").isFile } ?: 0) }
+                _state.update { it.copy(loading = false, backups = backups.listFiles()?.count { File(it, "READY").isFile && File(it, "restore.json").isFile } ?: 0) }
             }
             status("仅手动联网；方案文件不会自动上传或加工")
         }
@@ -97,7 +97,7 @@ class CloudViewModel(context: Context) : ViewModel() {
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { pruneStages() }
                 worker = null
-                _state.update { it.copy(busy = false, cancellable = true, backups = backups.listFiles()?.count { file -> File(file, "restore.json").isFile } ?: 0) }
+                _state.update { it.copy(busy = false, cancellable = true, backups = backups.listFiles()?.count { file -> File(file, "READY").isFile && File(file, "restore.json").isFile } ?: 0) }
             }
         }
     }
@@ -167,7 +167,8 @@ class CloudViewModel(context: Context) : ViewModel() {
 
     fun setDirectory(uri: Uri, source: Boolean) {
         launchOperation("保存文件夹授权") {
-            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            resolver.takePersistableUriPermission(uri, if (source) Intent.FLAG_GRANT_READ_URI_PERMISSION else
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             val old = _state.value.profile
             val next = if (source) old.copy(sourceTree = uri.toString(), lastCommit = "", lastTarget = "") else old.copy(targetTree = uri.toString())
             preferences.save(next, token)
