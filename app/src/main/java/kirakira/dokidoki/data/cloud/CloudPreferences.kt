@@ -92,6 +92,11 @@ internal class CloudPreferences(context: Context) {
         }
     }
 
+    fun clearTokenKey() {
+        // Called only after an explicit token-clear has safely persisted the profile without a token.
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias) }
+    }
+
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }

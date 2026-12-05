@@ -44,7 +44,7 @@ fun CloudScreen(
     var token by remember { mutableStateOf("") }
     var conflictConfirmed by remember(state.upload) { mutableStateOf(false) }
     var dialog by remember { mutableIntStateOf(0) }
-    val enabled = !state.loading && !state.busy
+    val enabled = state.configurationReady && !state.loading && !state.busy
     val dirty = draft != state.profile
     FixedTopScrollPage(
         modifier = Modifier.imePadding(),
@@ -55,6 +55,10 @@ fun CloudScreen(
         SegmentSlider(listOf("下载", "上传", "连接"), page, { page = it }, Modifier.padding(horizontal = 24.dp))
         Spacer(Modifier.height(12.dp))
         CloudPanel("操作状态") {
+            if (!state.configurationReady && !state.loading) {
+                CloudHint("云端配置无法读取，已禁止覆盖保存；方案目录未修改。请重试读取或检查应用存储。")
+                CloudAction("重试读取配置", !state.busy, viewModel::reloadConfiguration)
+            }
             CloudHint(state.progress.ifEmpty { "等待手动操作" })
             if (state.busy) {
                 CloudAction(if (state.cancellable) "取消任务" else "正在写入，请等待结果", state.cancellable, viewModel::cancel)
@@ -78,7 +82,7 @@ fun CloudScreen(
                             CloudField("Release标签；latest表示最新发行版", draft.releaseTag, enabled) { draft = draft.copy(releaseTag = it) }
                             CloudAction("读取发行附件", enabled && !dirty, viewModel::loadAssets)
                             state.assets.forEach { asset ->
-                                CloudAction("下载 ${asset.name}（${asset.size / 1024} KiB）", enabled && !dirty) { viewModel.downloadAsset(asset) }
+                                CloudAction("${if (asset.currentPackage) "当前版本 · " else "下载 "}${asset.name}（${asset.size / 1024} KiB）", enabled && !dirty) { viewModel.downloadAsset(asset) }
                             }
                         }
                         1 -> {

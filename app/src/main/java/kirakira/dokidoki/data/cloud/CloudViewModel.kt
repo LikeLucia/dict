@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 data class CloudUiState(
     val profile: CloudProfile = CloudProfile(),
     val loading: Boolean = true,
+    val configurationReady: Boolean = false,
     val busy: Boolean = false,
     val cancellable: Boolean = true,
     val progress: String = "",
@@ -50,6 +51,7 @@ class CloudViewModel(context: Context) : ViewModel() {
     private var token = ""
     private var job: Job? = null
     @Volatile private var worker: Job? = null
+    @Volatile private var cleared = false
     private var uploadClient: GitHubCloudClient? = null
     private var uploadFiles = emptyMap<String, File>()
     private var downloaded = emptyMap<String, File>()
@@ -57,12 +59,14 @@ class CloudViewModel(context: Context) : ViewModel() {
     private val stages = File(context.cacheDir, "cloud-staging").apply { mkdirs() }
     private val backups = File(context.noBackupFilesDir, "cloud-recovery").apply { mkdirs() }
 
-    init {
+    init { reloadConfiguration() }
+
+    fun reloadConfiguration() {
         launchOperation("读取云端配置") {
             try {
                 val saved = preferences.load()
                 token = saved.token
-                _state.update { it.copy(profile = saved.profile, tokenSaved = token.isNotEmpty(), error = saved.error) }
+                _state.update { it.copy(profile = saved.profile, tokenSaved = token.isNotEmpty(), error = saved.error, configurationReady = true) }
             } finally {
                 _state.update { it.copy(loading = false, backups = backups.listFiles()?.count { File(it, "restore.json").isFile } ?: 0) }
             }
@@ -90,10 +94,45 @@ class CloudViewModel(context: Context) : ViewModel() {
                 val message = if (error is CloudException || error is IllegalArgumentException) error.message else null
                 _state.update { it.copy(error = message ?: "云端操作失败，请检查网络、目录授权和剩余空间") }
             } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { pruneStages() }
                 worker = null
                 _state.update { it.copy(busy = false, cancellable = true, backups = backups.listFiles()?.count { file -> File(file, "restore.json").isFile } ?: 0) }
             }
         }
+    }
+
+    /** Only unreferenced task-* directories directly inside this app-owned cache root are removed. */
+    private fun pruneStages() {
+        runCatching {
+            val root = stages.toPath().toRealPath()
+            val keep = if (cleared) emptyList() else (uploadFiles.values + downloaded.values).map { it.toPath().toAbsolutePath().normalize() }
+            java.nio.file.Files.newDirectoryStream(root).use { entries ->
+                for (entry in entries) {
+                    val checked = entry.toAbsolutePath().normalize()
+                    if (checked.parent != root || !checked.fileName.toString().startsWith("task-") ||
+                        java.nio.file.Files.isSymbolicLink(checked) || keep.any { it.startsWith(checked) }) continue
+                    java.nio.file.Files.walkFileTree(checked, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                        override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                            java.nio.file.Files.deleteIfExists(file)
+                            return java.nio.file.FileVisitResult.CONTINUE
+                        }
+                        override fun postVisitDirectory(dir: java.nio.file.Path, error: java.io.IOException?): java.nio.file.FileVisitResult {
+                            if (error != null) throw error
+                            java.nio.file.Files.deleteIfExists(dir)
+                            return java.nio.file.FileVisitResult.CONTINUE
+                        }
+                    })
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        cleared = true
+        job?.cancel()
+        // An active operation cleans after its streams close; otherwise there is no IO to race.
+        if (!_state.value.busy) pruneStages()
+        super.onCleared()
     }
 
     fun cancel() { if (_state.value.cancellable) job?.cancel() }
@@ -113,6 +152,7 @@ class CloudViewModel(context: Context) : ViewModel() {
             val next = value.trim()
             GitHubCloudClient(next) // Validate before writing; the value is never logged/exported.
             preferences.save(_state.value.profile, next)
+            if (next.isEmpty()) preferences.clearTokenKey()
             token = next; uploadClient = null
             _state.update { it.copy(tokenSaved = next.isNotEmpty(), upload = null) }
             status(if (next.isEmpty()) "Token已清除；公开下载仍可匿名使用" else "Token已由Android Keystore加密保存")

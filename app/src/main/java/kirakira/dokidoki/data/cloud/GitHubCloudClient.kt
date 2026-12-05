@@ -43,6 +43,7 @@ class GitHubCloudClient(
         val endpoint = if (tag == "latest") "latest" else "tags/" + CloudChecks.segment(CloudChecks.ref(tag))
         onProgress("读取GitHub发行资源")
         val json = apiObject("GET", "/repos/$repo/releases/$endpoint")
+        val currentCommit = Regex("(?m)^Package-commit: ([0-9a-f]{40})$").find(json.optString("body"))?.groupValues?.get(1)
         val assets = json.getJSONArray("assets")
         List(assets.length()) { index ->
             val asset = assets.getJSONObject(index)
@@ -53,8 +54,9 @@ class GitHubCloudClient(
             if (id <= 0 || size < 0) throw CloudException("GitHub资源元数据无效")
             val digest = asset.optString("digest", "")
             val sha = if (digest.startsWith("sha256:", true)) validSha256(digest.substringAfter(':')) else null
-            RemoteAsset(name, "$API/repos/$repo/releases/assets/$id", size, sha)
-        }
+            RemoteAsset(name, "$API/repos/$repo/releases/assets/$id", size, sha,
+                currentPackage = currentCommit != null && name == "scheme-$currentCommit.zip")
+        }.sortedWith(compareByDescending<RemoteAsset> { it.currentPackage }.thenBy { it.name })
     }
 
     /** Resolve a moving branch/tag ONCE, then pin metadata and all downloaded bytes to its commit. */
