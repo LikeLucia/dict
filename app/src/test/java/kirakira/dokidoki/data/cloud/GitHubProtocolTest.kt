@@ -182,7 +182,52 @@ class GitHubProtocolTest {
         assertTrue(refs[2].endsWith("refs%2Ftags%2Fsame"))
     }
 
-    private fun emptyClient(file: File, cancellationAfterWrite: Boolean = false, branch: String = "main"): Pair<GitHubCloudClient, MutableList<Reply>> {
+    @Test fun publicAndPrivateRepositoriesUseTheSameNonForceUploadProtocol() {
+        for (privateRepo in listOf(false, true)) {
+            val file = temporary.newFile().apply { writeText("a") }
+            val (client, requests) = emptyClient(file, privateRepository = privateRepo)
+            val location = GitHubLocation("owner/repo")
+            val files = mapOf("a.yaml" to file)
+            val preview = client.previewUpload(location, files, null)
+            assertEquals(privateRepo, preview.privateRepository)
+            assertEquals(commit, client.upload(location, files, preview).commit)
+            val update = JSONObject(requests.single { it.requestMethod == "PATCH" }.sent.toString("UTF-8"))
+            assertFalse(update.getBoolean("force"))
+            assertFalse(requests.any { "/actions/" in it.url.path || "/releases" in it.url.path })
+        }
+    }
+
+    @Test fun repositoryVisibilityChangingAfterConfirmationRequiresANewPlan() {
+        val file = temporary.newFile().apply { writeText("a") }
+        val (client, requests) = emptyClient(file)
+        val files = mapOf("a.yaml" to file)
+        val location = GitHubLocation("owner/repo")
+        val preview = client.previewUpload(location, files, null)
+        val original = client.connectionFactory
+        client.connectionFactory = { url ->
+            if (url.path == "/repos/owner/repo") Reply(url, 200, "{\"private\":false,\"default_branch\":\"main\"}".toByteArray())
+            else original(url)
+        }
+        val failure = assertThrows(CloudException::class.java) { client.upload(location, files, preview) }
+        assertTrue(failure.message.orEmpty().contains("可见性"))
+        assertFalse(requests.any { it.requestMethod != "GET" })
+    }
+
+    @Test fun publicUploadsStillNeedATokenAndForbiddenRepositoriesNeverWrite() {
+        val file = temporary.newFile().apply { writeText("a") }
+        val location = GitHubLocation("owner/repo")
+        val files = mapOf("a.yaml" to file)
+        val anonymous = GitHubCloudClient().apply { connectionFactory = { error("Anonymous upload must stop before network") } }
+        assertThrows(CloudException::class.java) { anonymous.previewUpload(location, files, null) }
+        val requests = mutableListOf<Reply>()
+        val forbidden = GitHubCloudClient("sample-token").apply {
+            connectionFactory = { url -> Reply(url, 403, "{}".toByteArray()).also { requests += it } }
+        }
+        assertThrows(CloudException::class.java) { forbidden.previewUpload(location, files, null) }
+        assertTrue(requests.all { it.requestMethod == "GET" })
+    }
+
+    private fun emptyClient(file: File, cancellationAfterWrite: Boolean = false, branch: String = "main", privateRepository: Boolean = true): Pair<GitHubCloudClient, MutableList<Reply>> {
         var initialized = false
         var published = false
         var cancelled = false
@@ -209,7 +254,7 @@ class GitHubProtocolTest {
                 path.endsWith("/git/trees") -> { code = 201; body = "{\"sha\":\"$tree\"}" }
                 path.endsWith("/git/commits") -> { code = 201; body = "{\"sha\":\"$commit\"}" }
                 path.endsWith("/git/refs/heads/$branch") -> { published = true; code = 200; body = "{\"object\":{\"sha\":\"$commit\"}}" }
-                path.endsWith("/repos/owner/repo") -> { code = 200; body = "{\"private\":true,\"default_branch\":\"main\"}" }
+                path.endsWith("/repos/owner/repo") -> { code = 200; body = "{\"private\":$privateRepository,\"default_branch\":\"main\"}" }
                 else -> error("Unexpected protocol path: $path")
             }
             Reply(url, code, body.toByteArray(), response = {
