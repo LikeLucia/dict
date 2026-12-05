@@ -67,6 +67,83 @@ class CloudOverwriteAndroidTest {
         assertEquals(listOf("existing.yaml"), provider.openedForWrite)
     }
 
+    @Test fun overwriteReplacesCustomAndCreatesFilesButPreservesRuntimeAndUnrelatedData() {
+        File(documents, "default.custom.yaml").writeText("old custom")
+        File(documents, "keep.yaml").writeText("unrelated original")
+        File(documents, "user.yaml").writeText("local user state")
+        val files = linkedMapOf(
+            "default.custom.yaml" to source("custom-source.yaml", "new custom"),
+            "scheme/new.yaml" to source("new-source.yaml", "new scheme"),
+            "user.yaml" to source("user-source.yaml", "untrusted runtime state"),
+            "build/test.prism.bin" to source("compiled-source.bin", "untrusted deployment output"),
+        )
+        val events = mutableListOf<CloudDirectoryStore.OverwriteResult>()
+        val result = CloudDirectoryStore(resolver).overwrite(tree, files, {}, events::add)
+        assertEquals(setOf("default.custom.yaml", "scheme/new.yaml"), result.completedPaths.toSet())
+        assertEquals(setOf("user.yaml", "build/test.prism.bin"), result.skippedPaths.toSet())
+        assertTrue(result.possiblyIncompletePaths.isEmpty())
+        assertEquals("new custom", File(documents, "default.custom.yaml").readText())
+        assertEquals("new scheme", File(documents, "scheme/new.yaml").readText())
+        assertEquals("unrelated original", File(documents, "keep.yaml").readText())
+        assertEquals("local user state", File(documents, "user.yaml").readText())
+        assertFalse(File(documents, "build").exists())
+        assertTrue(events.any { "default.custom.yaml" in it.possiblyIncompletePaths && "default.custom.yaml" !in it.completedPaths })
+        assertEquals(0, provider.deleteCalls)
+        assertEquals(setOf("documents", "sources"), fixture.listFiles()!!.map { it.name }.toSet())
+        assertEquals(setOf("default.custom.yaml", "keep.yaml", "scheme", "user.yaml"), documents.listFiles()!!.map { it.name }.toSet())
+    }
+
+    @Test fun failedOpenReportsPriorSuccessAndCurrentTruncationWithoutRollbackOrLaterWrites() {
+        listOf("a.yaml", "b.yaml", "c.yaml").forEach { File(documents, it).writeText("original-$it") }
+        provider.failAfterTruncate = "b.yaml"
+        val files = linkedMapOf(
+            "a.yaml" to source("a.yaml", "new-a"),
+            "b.yaml" to source("b.yaml", "new-b"),
+            "c.yaml" to source("c.yaml", "new-c"),
+        )
+        var observed = CloudDirectoryStore.OverwriteResult()
+        assertThrows(FileNotFoundException::class.java) {
+            CloudDirectoryStore(resolver).overwrite(tree, files, {}, { observed = it })
+        }
+        assertEquals(listOf("a.yaml"), observed.completedPaths)
+        assertEquals(listOf("b.yaml"), observed.possiblyIncompletePaths)
+        assertEquals("new-a", File(documents, "a.yaml").readText())
+        assertEquals("", File(documents, "b.yaml").readText())
+        assertEquals("original-c.yaml", File(documents, "c.yaml").readText())
+        assertEquals(listOf("a.yaml", "b.yaml"), provider.openedForWrite)
+        assertEquals(0, provider.deleteCalls)
+    }
+
+    @Test fun cancellationAfterOutputOpenKeepsCurrentPathUncertainAndNeverStartsNextFile() {
+        File(documents, "a.yaml").writeText("original-a")
+        File(documents, "b.yaml").writeText("original-b")
+        var cancelled = false
+        provider.afterOpen = { cancelled = true }
+        var observed = CloudDirectoryStore.OverwriteResult()
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            CloudDirectoryStore(resolver).overwrite(tree, linkedMapOf(
+                "a.yaml" to source("a.yaml", "new-a"), "b.yaml" to source("b.yaml", "new-b")),
+                { if (cancelled) throw java.util.concurrent.CancellationException("injected test cancellation") }, { observed = it })
+        }
+        assertTrue(observed.completedPaths.isEmpty())
+        assertEquals(listOf("a.yaml"), observed.possiblyIncompletePaths)
+        assertEquals("", File(documents, "a.yaml").readText())
+        assertEquals("original-b", File(documents, "b.yaml").readText())
+        assertEquals(listOf("a.yaml"), provider.openedForWrite)
+        assertEquals(0, provider.deleteCalls)
+    }
+
+    @Test fun incompatibleDirectoryStructureIsRejectedBeforeAnyTargetStreamOpens() {
+        assertTrue(File(documents, "clash.yaml").mkdir())
+        val error = runCatching {
+            CloudDirectoryStore(resolver).overwrite(tree, mapOf("clash.yaml" to source("clash.yaml", "must not write")), {})
+        }.exceptionOrNull()
+        assertTrue("Must reject file versus directory conflict", error is CloudException || error is IllegalArgumentException)
+        assertTrue(provider.openedForWrite.isEmpty())
+        assertTrue(File(documents, "clash.yaml").isDirectory)
+        assertEquals(0, provider.deleteCalls)
+    }
+
     private class TestDocuments(private val root: File) : ContentProvider() {
         var failAfterTruncate: String? = null
         var afterOpen: (() -> Unit)? = null
