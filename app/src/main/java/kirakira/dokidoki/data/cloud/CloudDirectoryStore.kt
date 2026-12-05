@@ -222,7 +222,7 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
                     uncertain -= "$next/"; publish()
                 } else {
                     val actual = siblings[name]
-                    if (actual?.uri != directories[next] || !actual.directory) throw CloudException("写入时目录结构已变化")
+                    if (actual == null || actual.uri != directories.getValue(next) || !actual.directory) throw CloudException("写入时目录结构已变化")
                 }
                 prefix = next
             }

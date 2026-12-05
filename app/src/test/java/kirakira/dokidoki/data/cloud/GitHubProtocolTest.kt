@@ -24,7 +24,7 @@ class GitHubProtocolTest {
 
     private class Reply(url: URL, private val code: Int, private val bytes: ByteArray,
         private val mime: String = "application/json", private val headers: Map<String, String> = emptyMap(),
-        private val response: () -> Unit = {}) : HttpURLConnection(url) {
+        private val response: () -> Unit = {}, private val advertisedLength: Long = bytes.size.toLong()) : HttpURLConnection(url) {
         val sent = ByteArrayOutputStream()
         override fun connect() {}
         override fun disconnect() {}
@@ -35,8 +35,54 @@ class GitHubProtocolTest {
         override fun getErrorStream(): InputStream = ByteArrayInputStream(bytes)
         override fun getOutputStream(): OutputStream = sent
         override fun getContentType(): String = mime
-        override fun getContentLengthLong(): Long = bytes.size.toLong()
+        override fun getContentLengthLong(): Long = advertisedLength
         override fun getHeaderField(name: String): String? = headers[name]
+    }
+
+    @Test fun actualByteProgressIsMonotonicWithKnownAndUnknownTotals() {
+        val body = ByteArray(256 * 1024 + 23) { 7 }
+        for (known in listOf(true, false)) {
+            val events = mutableListOf<Pair<Long, Long?>>()
+            val client = GitHubCloudClient(onDownloadProgress = { bytes, total -> events += bytes to total }).apply {
+                connectionFactory = { Reply(it, 200, body, "application/octet-stream",
+                    advertisedLength = if (known) body.size.toLong() else -1L) }
+            }
+            val target = File(temporary.root, "progress-$known")
+            assertArrayEquals(body, client.downloadUrl("https://example.com/data", target).readBytes())
+            val total = if (known) body.size.toLong() else null
+            assertEquals(0L to total, events.first())
+            assertEquals(body.size.toLong() to total, events.last())
+            assertTrue("Must expose transfer progress, not just start and finish", events.size > 2)
+            assertTrue(events.zipWithNext().all { (a, b) -> a.first <= b.first })
+            assertTrue(events.all { it.second == total })
+        }
+    }
+
+    @Test fun sizeFailureAndCancellationNeverPublishATargetOrReplayTheDownload() {
+        val body = ByteArray(256 * 1024) { 3 }
+        for (cancel in listOf(false, true)) {
+            var cancelled = false
+            var requests = 0
+            val events = mutableListOf<Pair<Long, Long?>>()
+            val client = GitHubCloudClient(checkCancelled = { if (cancelled) throw CancellationException() },
+                onDownloadProgress = { bytes, total ->
+                    events += bytes to total
+                    if (cancel && bytes > 0) cancelled = true
+                }).apply {
+                connectionFactory = {
+                    requests++
+                    Reply(it, 200, body, "application/octet-stream",
+                        advertisedLength = if (cancel) body.size.toLong() else body.size.toLong() + 1)
+                }
+            }
+            val target = File(temporary.root, "unpublished-$cancel")
+            val failure = runCatching { client.downloadUrl("https://example.com/data", target) }.exceptionOrNull()
+            assertTrue(if (cancel) failure is CancellationException else failure is CloudException)
+            assertFalse(target.exists())
+            assertEquals(1, requests)
+            assertTrue(events.last().first < requireNotNull(events.last().second))
+            assertFalse(temporary.root.listFiles().orEmpty().any { it.name.endsWith(".part") })
+        }
     }
 
     @Test fun movingRefIsResolvedOnceAndMetadataAndBytesUseFullCommit() {

@@ -57,6 +57,135 @@ class CloudOverwriteAndroidTest {
     private fun source(name: String, text: String): File = File(File(fixture, "sources").apply { mkdirs() }, name)
         .apply { parentFile!!.mkdirs(); writeText(text) }
 
+    private fun waitFor(label: String, condition: () -> Boolean) {
+        val end = android.os.SystemClock.elapsedRealtime() + 15_000
+        while (android.os.SystemClock.elapsedRealtime() < end) {
+            if (condition()) return
+            android.os.SystemClock.sleep(20)
+        }
+        assertTrue("Timed out: $label", condition())
+    }
+
+    /** Use the actual VM, HTTP client and resolver streams without any network or real SAF grant. */
+    private fun withDownloadModel(tasks: List<DownloadTask>, action: (CloudViewModel, List<java.net.HttpURLConnection>) -> Unit) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        CloudPreferences(context).save(CloudProfile(targetTree = tree.toString(), downloadTasks = tasks),
+            "sample-upload-never-for-download", "sample-download-only")
+        val owner = androidx.lifecycle.ViewModelStore()
+        lateinit var vm: CloudViewModel
+        instrumentation.runOnMainSync { vm = CloudViewModel(context); owner.put("download-integration", vm) }
+        waitFor("configuration loaded") { vm.state.value.configurationLoaded && !vm.state.value.busy }
+        val connections = java.util.Collections.synchronizedList(mutableListOf<java.net.HttpURLConnection>())
+        vm.downloadStore = CloudDirectoryStore(resolver)
+        vm.downloadConnectionFactory = { url ->
+            val names = listOf("a.yaml", "b.yaml", "c.yaml")
+            val asset = if ("/releases/assets/" in url.path) url.path.substringAfterLast('/').toInt() - 1 else null
+            val bytes = if (asset != null) "new-${names[asset].substringBefore('.')}".toByteArray()
+                else org.json.JSONObject().put("assets", org.json.JSONArray().apply {
+                    names.forEachIndexed { index, name -> put(org.json.JSONObject().put("id", index + 1)
+                        .put("name", name).put("size", 5)) }
+                }).toString().toByteArray()
+            check(url.host == "api.github.com" && "/releases/" in url.path) { "Unexpected fake request" }
+            object : java.net.HttpURLConnection(url) {
+                override fun connect() {}
+                override fun disconnect() {}
+                override fun usingProxy() = false
+                override fun getResponseCode() = 200
+                override fun getInputStream(): java.io.InputStream = java.io.ByteArrayInputStream(bytes)
+                override fun getContentLengthLong() = bytes.size.toLong()
+                override fun getContentType() = if (asset == null) "application/json" else "application/octet-stream"
+            }.also { connections += it }
+        }
+        try { action(vm, connections) }
+        finally {
+            instrumentation.runOnMainSync { vm.cancel(); owner.clear() }
+            waitFor("closed model and final save") { !vm.state.value.busy && !vm.state.value.saving }
+        }
+    }
+
+    private fun batchTasks() = listOf("a", "b", "c").map { name ->
+        DownloadTask(name, url = "https://github.com/owner/repo/releases/download/v1/$name.yaml")
+    }
+
+    @Test fun actualBatchUsesOnlyDownloadTokenAndSavedOrderNotCheckboxOrder() {
+        withDownloadModel(batchTasks()) { vm, connections ->
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                listOf("c", "b", "a").forEach { vm.toggleDownloadTaskSelection(it) }
+                vm.downloadSelectedTasks()
+            }
+            waitFor("ordered batch completion") { !vm.state.value.busy }
+            assertNull(vm.state.value.error)
+            assertTrue(vm.state.value.downloadProgress.values.all { it.phase == DownloadPhase.COMPLETE })
+            assertEquals(listOf("a.yaml", "b.yaml", "c.yaml"), provider.openedForWrite)
+            assertEquals(listOf("1", "2", "3"), connections.filter { "/releases/assets/" in it.url.path }.map { it.url.path.substringAfterLast('/') })
+            assertTrue(connections.isNotEmpty())
+            assertTrue(connections.all { it.getRequestProperty("Authorization") == "Bearer sample-download-only" })
+            assertEquals("sample-upload-never-for-download", vm.tokenInputValue())
+            for (name in listOf("a", "b", "c")) {
+                assertEquals("new-$name", File(documents, "$name.yaml").readText())
+                val progress = vm.state.value.downloadProgress.getValue(name)
+                assertEquals(5L, progress.downloadedBytes); assertEquals(5L, progress.totalBytes)
+                assertEquals(listOf("$name.yaml"), progress.completedPaths)
+                assertEquals(tree.toString(), progress.targetTree)
+                assertTrue(progress.possiblyIncompletePaths.isEmpty())
+            }
+            assertEquals(0, provider.deleteCalls)
+        }
+    }
+
+    @Test fun batchFailureOrCancellationRetainsSuccessAndPartialEvidenceThenStops() {
+        for (cancel in listOf(false, true)) {
+            provider.openedForWrite.clear()
+            listOf("a", "b", "c").forEach { File(documents, "$it.yaml").writeText("original-$it") }
+            provider.failAfterTruncate = if (cancel) null else "b.yaml"
+            withDownloadModel(batchTasks()) { vm, connections ->
+                provider.afterOpen = { if (cancel && provider.openedForWrite.last() == "b.yaml") vm.cancel() }
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    vm.setAllDownloadsSelected(true); vm.downloadSelectedTasks()
+                }
+                waitFor("stopped batch") { !vm.state.value.busy }
+                val progress = vm.state.value.downloadProgress
+                assertEquals(DownloadPhase.COMPLETE, progress.getValue("a").phase)
+                assertEquals(if (cancel) DownloadPhase.CANCELLED else DownloadPhase.FAILED, progress.getValue("b").phase)
+                assertEquals(DownloadPhase.NOT_STARTED, progress.getValue("c").phase)
+                assertEquals(listOf("a.yaml"), progress.getValue("a").completedPaths)
+                assertEquals(listOf("b.yaml"), progress.getValue("b").possiblyIncompletePaths)
+                assertEquals("new-a", File(documents, "a.yaml").readText())
+                assertEquals("", File(documents, "b.yaml").readText())
+                assertEquals("original-c", File(documents, "c.yaml").readText())
+                assertEquals(listOf("a.yaml", "b.yaml"), provider.openedForWrite)
+                assertFalse(connections.any { it.url.path.endsWith("/releases/assets/3") })
+                assertEquals(0, provider.deleteCalls)
+            }
+            provider.afterOpen = null
+        }
+    }
+
+    @Test fun releasePageWaitsForSelectionAndBatchNeverGuessesAnAttachment() {
+        val page = DownloadTask("page", url = "https://github.com/owner/repo/releases/latest")
+        withDownloadModel(listOf(page, batchTasks().last())) { vm, connections ->
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            instrumentation.runOnMainSync { vm.downloadTask(page.id) }
+            waitFor("attachment picker") { !vm.state.value.busy }
+            assertNull(vm.state.value.error)
+            assertEquals(DownloadPhase.NOT_STARTED, vm.state.value.downloadProgress.getValue(page.id).phase)
+            assertEquals(3, vm.state.value.assets.size)
+            assertTrue(provider.openedForWrite.isEmpty())
+            assertFalse(connections.any { "/releases/assets/" in it.url.path })
+            instrumentation.runOnMainSync { vm.downloadAsset(vm.state.value.assets.first()) }
+            waitFor("selected attachment written") { !vm.state.value.busy }
+            assertEquals(DownloadPhase.COMPLETE, vm.state.value.downloadProgress.getValue(page.id).phase)
+            assertEquals(listOf("a.yaml"), provider.openedForWrite)
+            provider.openedForWrite.clear()
+            instrumentation.runOnMainSync { vm.setAllDownloadsSelected(true); vm.downloadSelectedTasks() }
+            waitFor("batch refuses ambiguous attachment") { !vm.state.value.busy }
+            assertEquals(DownloadPhase.FAILED, vm.state.value.downloadProgress.getValue(page.id).phase)
+            assertEquals(DownloadPhase.NOT_STARTED, vm.state.value.downloadProgress.getValue("c").phase)
+            assertTrue(provider.openedForWrite.isEmpty())
+            assertTrue(vm.state.value.error.orEmpty().contains("具体附件"))
+        }
+    }
+
     @Test fun fixtureExercisesRealAndroidStreamsIncludingTruncationBeforeAnOpenFailure() {
         val file = File(documents, "existing.yaml").apply { writeText("original") }
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, "root/existing.yaml")
