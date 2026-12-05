@@ -199,8 +199,10 @@ class CloudViewModel(context: Context) : ViewModel() {
         val connection = uploadClient ?: throw CloudException("上传预览已失效")
         uploadClient = null
         _state.update { it.copy(upload = null) }
-        directories.verifySnapshot(Uri.parse(profile.sourceTree), uploadFiles, ::check)
-        val result = connection.upload(profile.location(), uploadFiles, preview)
+        val files = uploadFiles
+        uploadFiles = emptyMap() // This one-shot plan is invalidated even if verification or publication fails.
+        directories.verifySnapshot(Uri.parse(profile.sourceTree), files, ::check)
+        val result = connection.upload(profile.location(), files, preview)
         val saved = profile.copy(lastTarget = profile.targetKey(), lastCommit = result.commit)
         _state.update { it.copy(profile = saved) }
         try {

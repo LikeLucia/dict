@@ -265,12 +265,13 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
                     if (children(plan.tree, uri).isNotEmpty() || !DocumentsContract.deleteDocument(resolver, uri)) failed += "新增目录"
                 } catch (_: Exception) { failed += "新增目录" }
             }
-            runCatching {
+            val outcomeSaved = runCatching {
                 File(backup, "outcome.json").writeText(JSONObject().put("status", if (failed.isEmpty()) "rolled_back" else "partial")
                     .put("unrestored", org.json.JSONArray(failed.distinct())).put("touched", org.json.JSONArray(touched.map { it.first })).toString())
-            }
+            }.isSuccess
             throw CloudException(if (failed.isEmpty()) "写入未完成，已恢复原文件并撤销新增项；恢复备份仍保留" else
-                "写入部分失败，未恢复：" + failed.distinct().take(20).joinToString("、") + "；完整清单在恢复备份outcome.json中，请人工处理，不要直接重试")
+                "写入部分失败，共${failed.distinct().size}项未恢复（先列最多20项）：" + failed.distinct().take(20).joinToString("、") +
+                    (if (outcomeSaved) "；完整清单在恢复备份outcome.json中。" else "；完整清单写入失败，请导出恢复备份并人工核对整个目标目录。") + "请勿直接重试")
         }
     }
 }
