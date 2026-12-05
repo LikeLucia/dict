@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -21,12 +22,14 @@ import kirakira.dokidoki.data.cloud.CloudViewModel
 import kirakira.dokidoki.ui.components.DictCard
 import kirakira.dokidoki.ui.components.DictTopBar
 import kirakira.dokidoki.ui.components.FixedTopScrollPage
-import kirakira.dokidoki.ui.components.SegmentSlider
+import kirakira.dokidoki.ui.components.LocalBarBackdrop
 import kirakira.dokidoki.ui.theme.DictTheme
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 
 @Composable
 fun CloudScreen(
@@ -35,11 +38,13 @@ fun CloudScreen(
     onPickDirectory: (Boolean) -> Unit,
     onExportPackage: () -> Unit,
     onExportBackups: () -> Unit,
-    onExportWorkflow: () -> Unit,
     bottomPadding: Dp,
 ) {
-    var page by remember { mutableIntStateOf(0) }
-    var source by remember { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    val backdrop = LocalBarBackdrop.current?.rawBackdrop
+    // The official rc04 component keeps its springs, press deformation and drag indicator.
+    // A non-recorded fallback only satisfies its non-null API; surfaceAlpha=0 disables sampling.
+    val restingBackdrop = rememberLayerBackdrop()
     var draft by remember(state.profile) { mutableStateOf(state.profile) }
     var token by remember { mutableStateOf("") }
     var conflictConfirmed by remember(state.upload) { mutableStateOf(false) }
@@ -49,10 +54,21 @@ fun CloudScreen(
     FixedTopScrollPage(
         modifier = Modifier.imePadding(),
         bottomPadding = bottomPadding,
-        topBar = { DictTopBar("云端", subtitle = "方案同步 · 词库与方案下载") },
+        topBar = {
+            DictTopBar("云端", subtitle = "方案同步 · 词库与方案下载", bottomContent = {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
+                    GlassSegmentedTabRow(
+                        tabs = listOf("下载", "上传", "连接"),
+                        selectedIndex = page,
+                        onSelect = { page = it },
+                        backdrop = backdrop ?: restingBackdrop,
+                        surfaceAlpha = if (backdrop != null) 1f else 0f,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            })
+        },
     ) {
-        Spacer(Modifier.height(12.dp))
-        SegmentSlider(listOf("下载", "上传", "连接"), page, { page = it }, Modifier.padding(horizontal = 24.dp))
         Spacer(Modifier.height(12.dp))
         CloudPanel("操作状态") {
             if (!state.configurationReady && !state.loading) {
@@ -71,35 +87,16 @@ fun CloudScreen(
         }
         when (page) {
             0 -> {
-                CloudPanel("下载来源") {
-                    SegmentSlider(listOf("Release", "仓库", "链接"), source, { source = it })
-                    Spacer(Modifier.height(8.dp))
-                    if (source < 2) {
-                        CloudField("下载仓库（owner/repo）", draft.downloadRepository, enabled) { draft = draft.copy(downloadRepository = it) }
+                CloudPanel("下载链接") {
+                    CloudField("粘贴GitHub或公开HTTPS下载链接", draft.downloadUrl, enabled) { draft = draft.copy(downloadUrl = it) }
+                    CloudField("直链保存文件名（选填，默认沿用链接文件名）", draft.fileName, enabled) { draft = draft.copy(fileName = it) }
+                    CloudHint("无需选择来源：自动识别Release页面／附件、仓库文件／目录、raw、ZIP或其他HTTPS直链。Release页面读取附件供选择，ZIP按实际内容自动安全解压。")
+                    CloudAction("保存下载链接", enabled && dirty) { viewModel.saveProfile(draft) }
+                    CloudAction("识别链接并下载", enabled && !dirty && draft.downloadUrl.isNotBlank(), viewModel::downloadLink)
+                    CloudHint("仓库内容固定到同一提交并校验Git blob；其他网站的直链不发送Token。不解析网盘、登录页或验证码。")
+                    state.assets.forEach { asset ->
+                        CloudAction("下载 ${asset.name}（${asset.size / 1024} KiB）", enabled && !dirty) { viewModel.downloadAsset(asset) }
                     }
-                    when (source) {
-                        0 -> {
-                            CloudField("Release标签；latest表示最新发行版", draft.releaseTag, enabled) { draft = draft.copy(releaseTag = it) }
-                            CloudAction("读取发行附件", enabled && !dirty, viewModel::loadAssets)
-                            state.assets.forEach { asset ->
-                                CloudAction("${if (asset.currentPackage) "当前版本 · " else "下载 "}${asset.name}（${asset.size / 1024} KiB）", enabled && !dirty) { viewModel.downloadAsset(asset) }
-                            }
-                        }
-                        1 -> {
-                            CloudField("分支／标签／完整提交", draft.downloadRef, enabled) { draft = draft.copy(downloadRef = it) }
-                            CloudField("仓库内文件或目录；目录留空下载全仓", draft.downloadPath, enabled) { draft = draft.copy(downloadPath = it) }
-                            CloudAction("下载单个文件／ZIP", enabled && !dirty) { viewModel.downloadRepository(false) }
-                            CloudAction("下载此目录（保留相对路径）", enabled && !dirty) { viewModel.downloadRepository(true) }
-                            CloudHint("元数据和文件均固定到同一提交，并校验Git blob；大目录超过限制会停止，不取不完整目录树。")
-                        }
-                        else -> {
-                            CloudField("自定义公开HTTPS直链", draft.customUrl, enabled) { draft = draft.copy(customUrl = it) }
-                            CloudField("非ZIP内容保存文件名", draft.fileName, enabled) { draft = draft.copy(fileName = it) }
-                            CloudAction("下载链接（不发送GitHub Token）", enabled && !dirty, viewModel::downloadCustom)
-                            CloudHint("首版只支持HTTPS，不解析网盘、网页验证码或登录下载；ZIP按实际内容识别并自动解压。")
-                        }
-                    }
-                    CloudAction("保存下载与连接配置", enabled && dirty) { viewModel.saveProfile(draft) }
                 }
                 if (state.packagePaths.isNotEmpty()) {
                     CloudPanel("已暂存 ${state.packagePaths.size} 个文件") {
@@ -135,8 +132,9 @@ fun CloudScreen(
                     CloudAction("保存上传与连接配置", enabled && dirty) { viewModel.saveProfile(draft) }
                     CloudAction("扫描并预览上传", enabled && !dirty && state.tokenSaved, viewModel::previewUpload)
                     if (!state.tokenSaved) CloudHint("私有仓库上传必须先在连接页设置Token。公开下载不强制配置。")
-                    if (state.profile.lastCommit.isNotEmpty()) CloudHint("上次本机记录的仓库提交：${state.profile.lastCommit.take(12)}；不等于Release版本。")
+                    if (state.profile.lastCommit.isNotEmpty()) CloudHint("上次本机记录的仓库提交：${state.profile.lastCommit.take(12)}")
                     CloudAction("拉取该仓库方案到暂存区", enabled && !dirty, viewModel::pullScheme)
+                    CloudHint("App只负责上传／下载文件。是否运行Actions、如何打包和发布Release，均由你在GitHub仓库管理；App不配置、不触发工作流，也不等待发布。")
                 }
                 state.upload?.let { preview ->
                     CloudPanel("上传预览 · ${preview.branch}") {
@@ -154,10 +152,6 @@ fun CloudScreen(
                         }
                         CloudAction("确认上传到私有仓库", enabled && !dirty && preview.hasChanges && preview.remoteAhead.isEmpty() && (preview.conflicts.isEmpty() || conflictConfirmed)) { dialog = 1 }
                     }
-                }
-                CloudPanel("Actions与Release") {
-                    CloudHint("上传只提交方案；Action必须由你先放进私有方案仓库。上传后自动触发打包，默认main分支、scheme目录、固定scheme-latest发行入口。文件名含提交SHA；仓库同步成功不等于云端包已发布。")
-                    CloudAction("导出方案Release Action模板", enabled, onExportWorkflow)
                 }
             }
             else -> {

@@ -210,14 +210,7 @@ class CloudViewModel(context: Context) : ViewModel() {
         } catch (_: Exception) {
             throw CloudException("远端已发布提交 ${result.commit.take(12)}，但本地基线保存失败；请刷新重新预览，不要盲目重传")
         }
-        status("仓库已同步 ${result.changedFiles} 个文件（${result.commit.take(12)}）；Actions/Release尚未确认，请另行查看")
-    }
-
-    fun loadAssets() = launchOperation("读取Release附件") {
-        val profile = _state.value.profile
-        val assets = client().releaseAssets(profile.downloadRepository.trim(), profile.releaseTag.trim().ifEmpty { "latest" })
-        _state.update { it.copy(assets = assets) }
-        status(if (assets.isEmpty()) "该Release没有可下载附件" else "请选择附件；固定Release可能同时保留多个版本")
+        status("上传完成：${result.changedFiles} 个文件已提交到仓库（${result.commit.take(12)}）")
     }
 
     private fun clearDownload() {
@@ -246,35 +239,50 @@ class CloudViewModel(context: Context) : ViewModel() {
         stagePackage(file, asset.name)
     }
 
-    fun downloadCustom() = launchOperation("下载自定义公开HTTPS链接") {
+    fun downloadLink() = launchOperation("识别下载链接") {
         clearDownload()
-        val profile = _state.value.profile
-        val name = SafePackage.safeRelativePath(profile.fileName.trim())
-        if ('/' in name) throw CloudException("保存文件名不能含目录")
-        val file = client().downloadUrl(profile.customUrl.trim(), File(stage(), "payload"))
-        stagePackage(file, name)
-    }
-
-    fun downloadRepository(directory: Boolean) = launchOperation("从固定提交下载仓库内容") {
-        clearDownload()
+        _state.update { it.copy(assets = emptyList()) }
         val profile = _state.value.profile
         val connection = client()
-        val root = stage()
-        if (!directory) {
-            val asset = connection.repositoryFile(profile.downloadRepository.trim(), profile.downloadRef.trim(), profile.downloadPath.trim())
-            stagePackage(connection.download(asset, File(root, "payload")), asset.name)
-        } else {
-            val assets = connection.repositoryFiles(profile.downloadRepository.trim(), profile.downloadRef.trim(), profile.downloadPath.trim())
-            val files = linkedMapOf<String, File>()
-            for ((path, asset) in assets) {
-                check()
-                val file = File(root, path)
-                if (!file.parentFile!!.isDirectory && !file.parentFile!!.mkdirs()) throw CloudException("无法创建下载目录")
-                files[path] = connection.download(asset, file)
+        when (val link = DownloadLinks.parse(profile.downloadUrl)) {
+            is DownloadLink.Release -> {
+                val assets = connection.releaseAssets(link.repository, link.tag, link.latest)
+                if (link.assetName == null) {
+                    _state.update { it.copy(assets = assets) }
+                    status(if (assets.isEmpty()) "已识别为Release；该发行版没有可下载附件" else "已识别为Release；请选择要下载的附件")
+                } else {
+                    val asset = assets.singleOrNull { it.name == link.assetName }
+                        ?: throw CloudException("该Release没有链接指定的附件，请核对链接")
+                    stagePackage(connection.download(asset, File(stage(), "payload")), asset.name)
+                }
             }
-            downloaded = files
-            _state.update { it.copy(packagePaths = files.keys.sorted()) }
-            status("仓库目录已暂存，全部来自同一提交；未写入目标目录")
+            is DownloadLink.Repository -> {
+                status("已识别为仓库内容；解析分支并固定提交")
+                val location = connection.resolveRepositoryLink(link)
+                val root = stage()
+                if (!link.directory) {
+                    val asset = connection.repositoryFile(location.repository, location.branch, location.directory)
+                    stagePackage(connection.download(asset, File(root, "payload")), asset.name)
+                } else {
+                    val assets = connection.repositoryFiles(location.repository, location.branch, location.directory)
+                    val files = linkedMapOf<String, File>()
+                    for ((path, asset) in assets) {
+                        check()
+                        val file = File(root, path)
+                        if (!file.parentFile!!.isDirectory && !file.parentFile!!.mkdirs()) throw CloudException("无法创建下载目录")
+                        files[path] = connection.download(asset, file)
+                    }
+                    downloaded = files
+                    _state.update { it.copy(packagePaths = files.keys.sorted()) }
+                    status("仓库目录已暂存（${location.branch.take(12)}），全部来自同一提交；未写入目标目录")
+                }
+            }
+            is DownloadLink.Direct -> {
+                val name = SafePackage.safeRelativePath(profile.fileName.trim().ifEmpty { link.fileName })
+                if ('/' in name) throw CloudException("保存文件名不能含目录")
+                status("已识别为HTTPS直链；不发送GitHub Token")
+                stagePackage(connection.downloadUrl(link.url, File(stage(), "payload")), name)
+            }
         }
     }
 
@@ -353,10 +361,5 @@ class CloudViewModel(context: Context) : ViewModel() {
         status("ZIP已导出；取消或失败的导出可能留下不完整文件，请勿使用")
     }
 
-    fun exportWorkflow(uri: Uri) = launchOperation("导出方案仓库Action模板") {
-        (resolver.openOutputStream(uri, "wt") ?: throw CloudException("模板导出目标不可写")).use { output ->
-            context.assets.open("scheme-release.yml").use { it.copyTo(output) }
-        }
-        status("Action模板已导出；请核对main分支、scheme目录后自行放入私有方案仓库，App不会改写工作流")
-    }
+
 }

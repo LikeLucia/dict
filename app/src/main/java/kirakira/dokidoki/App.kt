@@ -200,9 +200,6 @@ fun DictApp(viewModel: MainViewModel, cloudViewModel: kirakira.dokidoki.data.clo
         val cloudRecoveryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             uri?.let { cloudViewModel.exportTo(it, recovery = true) }
         }
-        val cloudWorkflowLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/yaml")) { uri ->
-            uri?.let { cloudViewModel.exportWorkflow(it) }
-        }
         val startExport: (ExportPayload, Boolean) -> Unit = { payload, asZip ->
             val target = payload.copy(asZip = asZip)
             if (!viewModel.exportPayloadToConfiguredPath(target)) {
@@ -422,7 +419,6 @@ fun DictApp(viewModel: MainViewModel, cloudViewModel: kirakira.dokidoki.data.clo
                                                         },
                                                         onExportPackage = { cloudPackageLauncher.launch("cloud-download.zip") },
                                                         onExportBackups = { cloudRecoveryLauncher.launch("cloud-recovery.zip") },
-                                                        onExportWorkflow = { cloudWorkflowLauncher.launch("scheme-release.yml") },
                                                         bottomPadding = bottomPadding,
                                                     )
 

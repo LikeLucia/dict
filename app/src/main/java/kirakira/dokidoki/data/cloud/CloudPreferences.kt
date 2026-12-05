@@ -20,12 +20,8 @@ data class CloudProfile(
     val directory: String = "scheme",
     val sourceTree: String = "",
     val targetTree: String = "",
-    val downloadRepository: String = "",
-    val downloadRef: String = "main",
-    val downloadPath: String = "scheme",
-    val releaseTag: String = "scheme-latest",
-    val customUrl: String = "",
-    val fileName: String = "download.zip",
+    val downloadUrl: String = "",
+    val fileName: String = "",
     val lastTarget: String = "",
     val lastCommit: String = "",
 ) {
@@ -46,10 +42,10 @@ internal class CloudPreferences(context: Context) {
         val profile = CloudProfile(
             repository = json.optString("repository"), branch = json.optString("branch"),
             directory = json.optString("directory", "scheme"), sourceTree = json.optString("sourceTree"),
-            targetTree = json.optString("targetTree"), downloadRepository = json.optString("downloadRepository"),
-            downloadRef = json.optString("downloadRef", "main"), downloadPath = json.optString("downloadPath", "scheme"),
-            releaseTag = json.optString("releaseTag", "scheme-latest"), customUrl = json.optString("customUrl"),
-            fileName = json.optString("fileName", "download.zip"), lastTarget = json.optString("lastTarget"),
+            targetTree = json.optString("targetTree"),
+            downloadUrl = if (json.has("downloadUrl")) json.optString("downloadUrl") else legacyDownloadUrl(json),
+            fileName = json.optString("fileName").takeUnless { !json.has("downloadUrl") && it == "download.zip" }.orEmpty(),
+            lastTarget = json.optString("lastTarget"),
             lastCommit = json.optString("lastCommit"),
         )
         val encrypted = json.optString("token")
@@ -70,9 +66,7 @@ internal class CloudPreferences(context: Context) {
         val json = JSONObject().apply {
             put("repository", profile.repository); put("branch", profile.branch); put("directory", profile.directory)
             put("sourceTree", profile.sourceTree); put("targetTree", profile.targetTree)
-            put("downloadRepository", profile.downloadRepository); put("downloadRef", profile.downloadRef)
-            put("downloadPath", profile.downloadPath); put("releaseTag", profile.releaseTag)
-            put("customUrl", profile.customUrl); put("fileName", profile.fileName)
+            put("downloadUrl", profile.downloadUrl); put("fileName", profile.fileName)
             put("lastTarget", profile.lastTarget); put("lastCommit", profile.lastCommit)
         }
         if (token.isNotEmpty()) {
@@ -90,6 +84,19 @@ internal class CloudPreferences(context: Context) {
             file.failWrite(output)
             throw error
         }
+    }
+
+    /** Older previews had no persisted source selector; retain the direct link or repository path. */
+    private fun legacyDownloadUrl(json: JSONObject): String {
+        json.optString("customUrl").takeIf { it.isNotBlank() }?.let { return it }
+        val repository = json.optString("downloadRepository").trim()
+        if (repository.isEmpty()) return ""
+        return runCatching {
+            val repo = CloudChecks.repository(repository)
+            val ref = CloudChecks.segment(CloudChecks.ref(json.optString("downloadRef", "main")))
+            val path = json.optString("downloadPath", "scheme").trim()
+            "https://github.com/$repo/tree/$ref" + if (path.isEmpty()) "" else "/" + CloudChecks.path(path)
+        }.getOrDefault("")
     }
 
     fun clearTokenKey() {
