@@ -154,7 +154,9 @@ fun CloudScreen(
             CloudBusyLine(state, viewModel)
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("下载任务", modifier = Modifier.weight(1f), color = DictTheme.palette.text, fontWeight = FontWeight.Bold)
-                TextButton("批量下载（${state.selectedDownloadIds.size}）",
+                val batchDownloadText = "批量下载（${state.selectedDownloadIds.size}）"
+                TextButton(batchDownloadText,
+                    modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = batchDownloadText },
                     enabled = enabled && targetSelected && state.selectedDownloadIds.isNotEmpty(),
                     colors = ButtonDefaults.textButtonColorsPrimary(), onClick = viewModel::downloadSelectedTasks)
             }
