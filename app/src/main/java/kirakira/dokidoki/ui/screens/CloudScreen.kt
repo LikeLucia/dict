@@ -109,6 +109,9 @@ fun CloudScreen(
                         CloudAction("导出已解压内容为ZIP", enabled, onExportPackage)
                         CloudAction("选择下载目标文件夹", enabled) { onPickDirectory(false) }
                         CloudHint(if (state.profile.targetTree.isEmpty()) "尚未选择目标文件夹" else "目标：${state.profile.targetTree}")
+                        CloudAction(if (state.protectCustom) "已有custom补丁：保护中（点此允许覆盖）" else "警告：允许覆盖已有custom补丁（点此恢复保护）", enabled) {
+                            viewModel.setProtectCustom(!state.protectCustom)
+                        }
                         CloudAction("预览新增与覆盖", enabled && !dirty, viewModel::previewInstall)
                     }
                 }
@@ -116,7 +119,7 @@ fun CloudScreen(
                     CloudPanel("目标目录写入预览") {
                         CloudHint("新增 ${state.installAdded.size} · 覆盖 ${state.installOverwritten.size} · 保护／跳过 ${state.installProtected.size}")
                         CloudPaths(state.installAdded.map { "新增 $it" } + state.installOverwritten.map { "覆盖 $it" } + state.installProtected.map { "保护 $it" })
-                        CloudHint("已有*.custom.yaml及运行数据受保护；其他同名文件可能被覆盖。先完整备份，再写入并校验；不删除目录里的额外文件。不代表输入法部署成功。第三方包可能包含会由输入法执行的Lua代码，请确认来源。")
+                        CloudHint("运行数据始终受保护；已有*.custom.yaml默认跳过，仅明确关闭个人补丁保护后可列入覆盖。先完整备份，再写入并校验；不删除目录里的额外文件。不代表输入法部署成功。第三方包可能包含会由输入法执行的Lua代码，请确认来源。")
                         CloudAction("确认备份并写入", enabled && (state.installAdded.isNotEmpty() || state.installOverwritten.isNotEmpty())) { dialog = 2 }
                     }
                 }

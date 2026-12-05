@@ -22,6 +22,7 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         val overwritten: List<String>,
         val unchanged: Int,
         val protected: List<String>,
+        val protectCustom: Boolean = true,
     )
 
     private fun root(tree: Uri): Uri {
@@ -123,7 +124,7 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         }
     }
 
-    fun preview(tree: Uri, files: Map<String, File>, check: () -> Unit): InstallPlan {
+    fun preview(tree: Uri, files: Map<String, File>, check: () -> Unit, protectCustom: Boolean = true): InstallPlan {
         if (files.isEmpty() || files.size > CloudChecks.MAX_FILES) throw CloudException("待写入文件为空或数量超限")
         val existing = inventory(tree, false, check)
         SyncDecisions.checkPaths(files.keys, existing.filterValues { !it.directory }.keys, existing.filterValues { it.directory }.keys)
@@ -138,7 +139,7 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         for ((path, file) in files.toSortedMap()) {
             check()
             SafePackage.safeRelativePath(path)
-            if (!SnapshotRules.accepts(path) || (existing.containsKey(path) && path.endsWith(".custom.yaml", true))) {
+            if (!SnapshotRules.accepts(path) || (protectCustom && existing.containsKey(path) && path.endsWith(".custom.yaml", true))) {
                 protected += path
                 continue
             }
@@ -159,12 +160,12 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
             accepted[path] = file
             if (old == null) added += path else overwritten += path
         }
-        return InstallPlan(tree, accepted, expected, added, overwritten, unchanged, protected)
+        return InstallPlan(tree, accepted, expected, added, overwritten, unchanged, protected, protectCustom)
     }
 
     /** All overwrite backups finish and are verified BEFORE any target content is changed. */
     fun install(plan: InstallPlan, backup: File, check: () -> Unit): Int {
-        val fresh = preview(plan.tree, plan.files, check)
+        val fresh = preview(plan.tree, plan.files, check, plan.protectCustom)
         if (fresh.expected != plan.expected || fresh.files.keys != plan.files.keys) throw CloudException("目标文件在预览后变化，请重新预览")
         val before = inventory(plan.tree, false, check)
         if (!backup.mkdir()) throw CloudException("无法创建恢复备份，未写入任何目标文件")

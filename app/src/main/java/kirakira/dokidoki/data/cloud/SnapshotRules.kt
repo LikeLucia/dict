@@ -20,7 +20,7 @@ object SnapshotRules {
         val name = parts.last()
         if (name in setOf("installation.yaml", "user.yaml", ".ds_store", "thumbs.db")) return false
         if (name.endsWith(".log") || ".log." in name || name.endsWith(".lock") ||
-            name.endsWith(".tmp") || name.endsWith(".swp") || compiledSuffixes.any(name::endsWith)) return false
+            name.endsWith(".tmp") || name.endsWith(".swp") || name.endsWith(".bak") || compiledSuffixes.any(name::endsWith)) return false
         // Text exports (*.userdb.txt) are portable user dictionaries and MUST remain included.
         if (name.endsWith(".userdb.kct") || name.endsWith(".userdb.rdb") || name.endsWith(".userdb.kct.old")) return false
         return true

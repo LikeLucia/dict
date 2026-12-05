@@ -38,6 +38,7 @@ data class CloudUiState(
     val installOverwritten: List<String> = emptyList(),
     val installProtected: List<String> = emptyList(),
     val installReady: Boolean = false,
+    val protectCustom: Boolean = true,
     val backups: Int = 0,
 )
 
@@ -218,7 +219,7 @@ class CloudViewModel(context: Context) : ViewModel() {
 
     private fun clearDownload() {
         downloaded = emptyMap(); install = null
-        _state.update { it.copy(packagePaths = emptyList(), installReady = false, installAdded = emptyList(), installOverwritten = emptyList(), installProtected = emptyList()) }
+        _state.update { it.copy(packagePaths = emptyList(), installReady = false, protectCustom = true, installAdded = emptyList(), installOverwritten = emptyList(), installProtected = emptyList()) }
     }
 
     private fun stagePackage(file: File, name: String) {
@@ -303,15 +304,21 @@ class CloudViewModel(context: Context) : ViewModel() {
         _state.update { it.copy(packagePaths = downloaded.keys.sorted(), installReady = false) }
     }
 
+    fun setProtectCustom(value: Boolean) {
+        if (_state.value.busy) return
+        install = null
+        _state.update { it.copy(protectCustom = value, installReady = false) }
+    }
+
     fun previewInstall() = launchOperation("检查目标新增、覆盖及保护文件") {
         install = null
         _state.update { it.copy(installReady = false) }
         val target = _state.value.profile.targetTree
         if (target.isEmpty()) throw CloudException("请先选择下载目标目录")
-        val plan = directories.preview(Uri.parse(target), downloaded, ::check)
+        val plan = directories.preview(Uri.parse(target), downloaded, ::check, _state.value.protectCustom)
         install = plan
         _state.update { it.copy(installReady = true, installAdded = plan.added, installOverwritten = plan.overwritten, installProtected = plan.protected) }
-        status("写入预览就绪：不删除额外文件，已有custom补丁默认保护，覆盖前先备份")
+        status("写入预览就绪：不删除额外文件，覆盖前先备份；请核对个人补丁保护设置")
     }
 
     fun confirmInstall() = launchOperation("备份并写入文件", cancellable = false) {
