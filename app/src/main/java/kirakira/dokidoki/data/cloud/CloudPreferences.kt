@@ -21,6 +21,7 @@ data class CloudProfile(
     val sourceTree: String = "",
     val targetTree: String = "",
     val downloadUrl: String = "",
+    val downloadTasks: List<DownloadTask> = emptyList(),
     val legacyDownload: String = "",
     val fileName: String = "",
     val lastTarget: String = "",
@@ -46,6 +47,7 @@ internal class CloudPreferences(context: Context) {
             directory = json.optString("directory", "scheme"), sourceTree = json.optString("sourceTree"),
             targetTree = json.optString("targetTree"),
             downloadUrl = download.url, legacyDownload = download.legacy, fileName = download.fileName,
+            downloadTasks = DownloadTasks.read(json, download.url, download.fileName),
             lastTarget = json.optString("lastTarget"),
             lastCommit = json.optString("lastCommit"),
         )
@@ -59,7 +61,7 @@ internal class CloudPreferences(context: Context) {
             return Saved(profile, token)
         } catch (_: Exception) {
             // Keep the profile; do not silently turn an unreadable credential into a valid login.
-            return Saved(profile, "", "Token无法解密，请清除并重新设置；连接配置和方案文件已保留")
+            return Saved(profile, "", "Token无法解密，请重新输入；原凭据和方案文件已保留")
         }
     }
 
@@ -69,6 +71,7 @@ internal class CloudPreferences(context: Context) {
             put("sourceTree", profile.sourceTree); put("targetTree", profile.targetTree)
             put("downloadUrl", profile.downloadUrl); put("fileName", profile.fileName)
             put("legacyDownload", profile.legacyDownload)
+            put("downloadTasks", DownloadTasks.json(profile.downloadTasks))
             put("lastTarget", profile.lastTarget); put("lastCommit", profile.lastCommit)
         }
         if (token.isNotEmpty()) {

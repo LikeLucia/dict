@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +27,11 @@ data class CloudUiState(
     val profile: CloudProfile = CloudProfile(),
     val loading: Boolean = true,
     val configurationReady: Boolean = false,
+    val configurationLoaded: Boolean = false,
+    val saving: Boolean = false,
+    val notice: String? = null,
+    val assetTaskId: String? = null,
+    val packageTaskId: String? = null,
     val busy: Boolean = false,
     val cancellable: Boolean = true,
     val progress: String = "",
@@ -49,7 +55,17 @@ class CloudViewModel(context: Context) : ViewModel() {
     private val directories = CloudDirectoryStore(resolver)
     private val _state = MutableStateFlow(CloudUiState())
     val state = _state.asStateFlow()
-    private var token = ""
+    private data class Configuration(val profile: CloudProfile, val token: String) {
+        override fun toString(): String = "CloudConfiguration(redacted)"
+    }
+    @Volatile private var credentialWritable = false
+    private val configuration = LatestConfigurationWriter(Configuration(CloudProfile(), "")) { value ->
+        if (!credentialWritable) throw CloudException("请先重新输入Token，原凭据不会被自动覆盖")
+        preferences.save(value.profile, value.token)
+        if (value.token.isEmpty()) preferences.clearTokenKey()
+    }
+    private var autoSave: Job? = null
+    private var uploadProfile: CloudProfile? = null
     private var job: Job? = null
     @Volatile private var worker: Job? = null
     @Volatile private var cleared = false
@@ -63,34 +79,87 @@ class CloudViewModel(context: Context) : ViewModel() {
     init { reloadConfiguration() }
 
     fun reloadConfiguration() {
-        launchOperation("读取云端配置") {
+        launchOperation("读取配置", requiresConfiguration = false) {
             try {
                 val saved = preferences.load()
-                token = saved.token
-                _state.update { it.copy(profile = saved.profile, tokenSaved = token.isNotEmpty(), error = saved.error, configurationReady = true) }
-            } finally {
-                _state.update { it.copy(loading = false, backups = backups.listFiles()?.count { File(it, "READY").isFile && File(it, "restore.json").isFile } ?: 0) }
-            }
-            status("仅手动联网；方案文件不会自动上传或加工")
+                configuration.replaceLoaded(Configuration(saved.profile, saved.token))
+                credentialWritable = saved.error == null
+                _state.update { it.copy(profile = saved.profile, tokenSaved = saved.token.isNotEmpty(),
+                    error = saved.error, configurationLoaded = true, configurationReady = saved.error == null) }
+            } finally { _state.update { it.copy(loading = false) } }
         }
     }
 
+    private fun persistConfiguration() {
+        try { configuration.flush() }
+        catch (error: CloudException) { throw error }
+        catch (_: Exception) { throw CloudException("自动保存失败，请检查应用存储后重试") }
+        finally { _state.update { it.copy(saving = configuration.hasPending()) } }
+    }
+
+    private fun scheduleSave() {
+        _state.update { it.copy(saving = configuration.hasPending()) }
+        autoSave?.cancel()
+        autoSave = viewModelScope.launch {
+            delay(350)
+            try { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { persistConfiguration() } }
+            catch (error: CancellationException) { throw error }
+            catch (error: Exception) { _state.update { it.copy(error = error.message ?: "自动保存失败") } }
+        }
+    }
+
+    fun flushConfigurationNow() {
+        autoSave?.cancel()
+        autoSave = viewModelScope.launch {
+            try { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { persistConfiguration() } }
+            catch (error: CancellationException) { throw error }
+            catch (error: Exception) { _state.update { it.copy(error = error.message ?: "自动保存失败") } }
+        }
+    }
+
+    private fun changeProfile(schedule: Boolean = true, change: (CloudProfile) -> CloudProfile) {
+        val next = configuration.update { it.copy(profile = change(it.profile)) }
+        _state.update { it.copy(profile = next.profile, saving = configuration.hasPending()) }
+        if (schedule) scheduleSave()
+    }
+
+    fun tokenInputValue(): String = if (_state.value.configurationLoaded) configuration.current().token else ""
+
+    fun updateToken(value: String) {
+        if (!_state.value.configurationLoaded || _state.value.busy) return
+        val next = value.trim()
+        try { GitHubCloudClient(next) }
+        catch (_: IllegalArgumentException) { _state.update { it.copy(error = "Token格式无效") }; return }
+        credentialWritable = true // Only an actual edit can replace an unreadable saved credential.
+        configuration.update { it.copy(token = next) }
+        dismissUpload()
+        _state.update { it.copy(tokenSaved = next.isNotEmpty(), configurationReady = true) }
+        scheduleSave()
+    }
+
+    private fun notice(value: String) { _state.update { it.copy(progress = value, notice = value) } }
+    fun dismissNotice() { _state.update { it.copy(notice = null) } }
+
     private fun check() { worker?.ensureActive() }
     private fun status(value: String) { _state.update { it.copy(progress = value) } }
-    private fun client() = GitHubCloudClient(token, ::status, ::check)
+    private fun client() = GitHubCloudClient(configuration.current().token, ::status, ::check)
     private fun stage(): File = Files.createTempDirectory(stages.toPath(), "task-").toFile()
 
-    private fun launchOperation(label: String, cancellable: Boolean = true, action: suspend () -> Unit) {
+    private fun launchOperation(label: String, cancellable: Boolean = true, requiresConfiguration: Boolean = true, action: suspend () -> Unit) {
         if (_state.value.busy) return
+        if (requiresConfiguration && !_state.value.configurationReady) {
+            _state.update { it.copy(error = "请先完成配置读取或重新输入Token") }; return
+        }
         _state.update { it.copy(busy = true, cancellable = cancellable, progress = label, error = null) }
         job = viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     worker = currentCoroutineContext()[Job]
+                    if (requiresConfiguration) persistConfiguration()
                     action()
                 }
             } catch (_: CancellationException) {
-                status("操作已取消；如曾开始上传，请刷新远端重新预览，不要假定未写入")
+                notice("已取消；上传中断时请检查远端后重新操作")
             } catch (error: Exception) {
                 val message = if (error is CloudException || error is IllegalArgumentException) error.message else null
                 _state.update { it.copy(error = message ?: "云端操作失败，请检查网络、目录授权和剩余空间") }
@@ -131,6 +200,7 @@ class CloudViewModel(context: Context) : ViewModel() {
     override fun onCleared() {
         cleared = true
         job?.cancel()
+        autoSave?.cancel()
         // An active operation cleans after its streams close; otherwise there is no IO to race.
         if (!_state.value.busy) pruneStages()
         super.onCleared()
@@ -140,83 +210,109 @@ class CloudViewModel(context: Context) : ViewModel() {
     fun dismissError() { _state.update { it.copy(error = null) } }
 
     fun saveProfile(profile: CloudProfile) {
-        launchOperation("保存云端配置") {
-            val saved = profile.copy(legacyDownload = DownloadProfileMigration.afterEditing(profile.legacyDownload, profile.downloadUrl))
-            preferences.save(saved, token)
-            uploadClient = null; uploadFiles = emptyMap(); install = null
-            _state.update { it.copy(profile = saved, upload = null, assets = emptyList(), installReady = false) }
-            status("配置已保存；GitHub API固定为 api.github.com")
-        }
+        if (!_state.value.configurationReady || _state.value.busy) return
+        dismissUpload()
+        changeProfile { it.copy(repository = profile.repository, branch = profile.branch, directory = profile.directory) }
     }
 
-    fun saveToken(value: String) {
-        launchOperation("安全保存Token") {
-            val next = value.trim()
-            GitHubCloudClient(next) // Validate before writing; the value is never logged/exported.
-            preferences.save(_state.value.profile, next)
-            if (next.isEmpty()) preferences.clearTokenKey()
-            token = next; uploadClient = null
-            _state.update { it.copy(tokenSaved = next.isNotEmpty(), upload = null) }
-            status(if (next.isEmpty()) "Token已清除；公开下载仍可匿名使用" else "Token已由Android Keystore加密保存")
-        }
+    fun addDownloadTask(): String? {
+        if (!_state.value.configurationReady || _state.value.busy) return null
+        return try {
+            val task = DownloadTasks.blank(_state.value.profile.downloadTasks)
+            changeProfile { it.copy(downloadTasks = it.downloadTasks + task) }
+            task.id
+        } catch (error: Exception) { _state.update { it.copy(error = error.message ?: "无法新增任务") }; null }
     }
 
-    fun verifyToken() = launchOperation("验证GitHub Token") {
-        val login = client().verifyToken()
-        status("Token验证成功：$login；私有仓库还需对应仓库权限")
+    fun addDownloadTasks(text: String): Boolean {
+        if (!_state.value.configurationReady || _state.value.busy) return false
+        return try {
+            changeProfile { it.copy(downloadTasks = DownloadTasks.addBatch(it.downloadTasks, text)) }
+            true
+        } catch (error: Exception) { _state.update { it.copy(error = error.message ?: "无法添加任务") }; false }
+    }
+
+    fun updateDownloadTask(task: DownloadTask) {
+        if (!_state.value.configurationReady || _state.value.busy) return
+        try {
+            DownloadTasks.checked(task)
+            val old = _state.value.profile.downloadTasks.singleOrNull { it.id == task.id } ?: return
+            if (old.url != task.url || old.fileName != task.fileName) {
+                if (_state.value.assetTaskId == task.id) _state.update { it.copy(assets = emptyList(), assetTaskId = null) }
+                if (_state.value.packageTaskId == task.id) clearDownload()
+            }
+            changeProfile { profile -> profile.copy(
+                downloadTasks = profile.downloadTasks.map { if (it.id == task.id) task else it },
+                legacyDownload = DownloadProfileMigration.afterEditing(profile.legacyDownload, task.url),
+            ) }
+        } catch (error: Exception) { _state.update { it.copy(error = error.message ?: "任务修改失败") } }
+    }
+
+    fun deleteDownloadTask(id: String) {
+        if (!_state.value.configurationReady || _state.value.busy) return
+        if (_state.value.assetTaskId == id) _state.update { it.copy(assets = emptyList(), assetTaskId = null) }
+        if (_state.value.packageTaskId == id) clearDownload()
+        changeProfile { it.copy(downloadTasks = it.downloadTasks.filterNot { task -> task.id == id }) }
     }
 
     fun setDirectory(uri: Uri, source: Boolean) {
         launchOperation("保存文件夹授权") {
             resolver.takePersistableUriPermission(uri, if (source) Intent.FLAG_GRANT_READ_URI_PERMISSION else
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            val old = _state.value.profile
-            val next = if (source) old.copy(sourceTree = uri.toString(), lastCommit = "", lastTarget = "") else old.copy(targetTree = uri.toString())
-            preferences.save(next, token)
-            uploadClient = null; uploadFiles = emptyMap(); install = null
-            _state.update { it.copy(profile = next, upload = null, installReady = false) }
-            status(if (source) "已绑定方案来源目录；修改文件后需重新预览" else "已绑定下载目标目录；不会自动覆盖")
+            dismissUpload()
+            install = null
+            changeProfile(schedule = false) { old ->
+                if (source) old.copy(sourceTree = uri.toString(), lastCommit = "", lastTarget = "")
+                else old.copy(targetTree = uri.toString())
+            }
+            persistConfiguration()
+            _state.update { it.copy(installReady = false) }
+            notice("文件夹已选择")
         }
     }
 
-    fun previewUpload() = launchOperation("扫描方案源文件并核对远端") {
-        uploadClient = null; uploadFiles = emptyMap()
+    fun dismissUpload() {
+        uploadClient = null; uploadFiles = emptyMap(); uploadProfile = null
         _state.update { it.copy(upload = null) }
+    }
+
+    /** The Upload button performs its scan internally; no separate preview action is exposed. */
+    fun prepareUpload() = launchOperation("检查上传文件") {
+        dismissUpload()
         val profile = _state.value.profile
-        if (profile.sourceTree.isEmpty()) throw CloudException("请先选择本地方案目录")
+        if (profile.sourceTree.isEmpty()) throw CloudException("请先选择本地文件夹")
         val files = directories.snapshot(Uri.parse(profile.sourceTree), stage(), ::check)
         val connection = client()
         val last = profile.lastCommit.takeIf { profile.lastTarget == profile.targetKey() && it.isNotEmpty() }
         val preview = connection.previewUpload(profile.location(), files, last)
-        uploadFiles = files; uploadClient = connection
+        if (preview.remoteAhead.isNotEmpty()) throw CloudException("远端已有更新，请先下载对齐：\n" + preview.remoteAhead.take(10).joinToString("\n"))
+        if (!preview.hasChanges) { notice("没有需要上传的更改"); return@launchOperation }
+        uploadFiles = files; uploadClient = connection; uploadProfile = profile
         _state.update { it.copy(upload = preview) }
-        status("上传预览已就绪；远端独有文件保留，不传播删除")
     }
 
-    fun confirmUpload(allowConflicts: Boolean) = launchOperation("核对快照并上传", cancellable = false) {
-        val profile = _state.value.profile
-        val preview = _state.value.upload ?: throw CloudException("请先重新预览")
-        if (preview.conflicts.isNotEmpty() && !allowConflicts) throw CloudException("存在远端差异，请先拉取或明确确认使用本地版本")
-        val connection = uploadClient ?: throw CloudException("上传预览已失效")
-        uploadClient = null
-        _state.update { it.copy(upload = null) }
+    fun confirmUpload(allowConflicts: Boolean) = launchOperation("上传中", cancellable = false) {
+        val profile = uploadProfile ?: throw CloudException("请重新点击上传")
+        val preview = _state.value.upload ?: throw CloudException("请重新点击上传")
+        if (profile.targetKey() != _state.value.profile.targetKey()) throw CloudException("上传目标已变化，请重新操作")
+        if (preview.conflicts.isNotEmpty() && !allowConflicts) throw CloudException("请确认覆盖差异")
+        val connection = uploadClient ?: throw CloudException("上传检查已失效")
         val files = uploadFiles
-        uploadFiles = emptyMap() // This one-shot plan is invalidated even if verification or publication fails.
+        dismissUpload() // Consume the plan even when a later verification/write fails.
         directories.verifySnapshot(Uri.parse(profile.sourceTree), files, ::check)
         val result = connection.upload(profile.location(), files, preview)
-        val saved = profile.copy(lastTarget = profile.targetKey(), lastCommit = result.commit)
-        _state.update { it.copy(profile = saved) }
-        try {
-            preferences.save(saved, token)
-        } catch (_: Exception) {
-            throw CloudException("远端已发布提交 ${result.commit.take(12)}，但本地基线保存失败；请刷新重新预览，不要盲目重传")
+        changeProfile(schedule = false) { latest ->
+            if (latest.targetKey() == profile.targetKey()) latest.copy(lastTarget = profile.targetKey(), lastCommit = result.commit)
+            else latest
         }
-        status("上传完成：${result.changedFiles} 个文件已提交到仓库（${result.commit.take(12)}）")
+        try { persistConfiguration() }
+        catch (_: Exception) { throw CloudException("提交 ${result.commit.take(12)} 已上传，但本地记录保存失败；请检查远端，勿盲目重传") }
+        notice("已上传 ${result.changedFiles} 个文件 · ${result.commit.take(12)}")
     }
 
     private fun clearDownload() {
         downloaded = emptyMap(); install = null
-        _state.update { it.copy(packagePaths = emptyList(), installReady = false, protectCustom = true, installAdded = emptyList(), installOverwritten = emptyList(), installProtected = emptyList()) }
+        _state.update { it.copy(packagePaths = emptyList(), packageTaskId = null, installReady = false, protectCustom = true, installAdded = emptyList(), installOverwritten = emptyList(), installProtected = emptyList()) }
     }
 
     private fun stagePackage(file: File, name: String) {
@@ -231,26 +327,29 @@ class CloudViewModel(context: Context) : ViewModel() {
         if (files.isEmpty()) throw CloudException("下载包没有文件")
         downloaded = files
         _state.update { it.copy(packagePaths = files.keys.sorted()) }
-        status("下载暂存完成：${files.size}个文件；未写入目标、未加工、未执行脚本")
+        notice("已下载 ${files.size} 个文件")
     }
 
-    fun downloadAsset(asset: RemoteAsset) = launchOperation("下载Release附件") {
+    fun downloadAsset(asset: RemoteAsset) = launchOperation("下载中") {
+        val taskId = _state.value.assetTaskId ?: throw CloudException("请重新点击任务下载")
+        if (asset !in _state.value.assets) throw CloudException("附件列表已变化，请重新下载")
         clearDownload()
+        _state.update { it.copy(packageTaskId = taskId) }
         val file = client().download(asset, File(stage(), "payload"))
         stagePackage(file, asset.name)
     }
 
-    fun downloadLink() = launchOperation("识别下载链接") {
+    fun downloadTask(id: String) = launchOperation("下载中") {
+        val task = _state.value.profile.downloadTasks.singleOrNull { it.id == id } ?: throw CloudException("任务已不存在")
         clearDownload()
-        _state.update { it.copy(assets = emptyList()) }
-        val profile = _state.value.profile
+        _state.update { it.copy(assets = emptyList(), assetTaskId = null, packageTaskId = id) }
         val connection = client()
-        when (val link = DownloadLinks.parse(profile.downloadUrl)) {
+        when (val link = DownloadLinks.parse(task.url)) {
             is DownloadLink.Release -> {
                 val assets = connection.releaseAssets(link.repository, link.tag, link.latest)
                 if (link.assetName == null) {
-                    _state.update { it.copy(assets = assets) }
-                    status(if (assets.isEmpty()) "已识别为Release；该发行版没有可下载附件" else "已识别为Release；请选择要下载的附件")
+                    _state.update { it.copy(assets = assets, assetTaskId = id) }
+                    notice(if (assets.isEmpty()) "该发行版没有附件" else "请选择下载附件")
                 } else {
                     val asset = assets.singleOrNull { it.name == link.assetName }
                         ?: throw CloudException("该Release没有链接指定的附件，请核对链接")
@@ -275,34 +374,16 @@ class CloudViewModel(context: Context) : ViewModel() {
                     }
                     downloaded = files
                     _state.update { it.copy(packagePaths = files.keys.sorted()) }
-                    status("仓库目录已暂存（${location.branch.take(12)}），全部来自同一提交；未写入目标目录")
+                    notice("已下载 ${files.size} 个文件 · ${location.branch.take(12)}")
                 }
             }
             is DownloadLink.Direct -> {
-                val name = SafePackage.safeRelativePath(profile.fileName.trim().ifEmpty { link.fileName })
+                val name = SafePackage.safeRelativePath(task.fileName.trim().ifEmpty { link.fileName })
                 if ('/' in name) throw CloudException("保存文件名不能含目录")
                 status("已识别为HTTPS直链；不发送GitHub Token")
                 stagePackage(connection.downloadUrl(link.url, File(stage(), "payload")), name)
             }
         }
-    }
-
-    fun pullScheme() = launchOperation("拉取私有仓库方案到暂存区") {
-        clearDownload()
-        val profile = _state.value.profile
-        val connection = client()
-        val assets = connection.repositoryFiles(profile.repository.trim(), profile.branch.trim().ifEmpty { "HEAD" }, profile.directory.trim())
-        val root = stage()
-        val files = linkedMapOf<String, File>()
-        for ((path, asset) in assets) {
-            check()
-            val file = File(root, path)
-            if (!file.parentFile!!.isDirectory && !file.parentFile!!.mkdirs()) throw CloudException("无法创建拉取暂存目录")
-            files[path] = connection.download(asset, file)
-        }
-        downloaded = files
-        _state.update { it.copy(packagePaths = files.keys.sorted()) }
-        status("方案已拉取到暂存区；请在下载页选择目标目录并预览，不会直接覆盖本地")
     }
 
     fun stripOuterDirectory() {
@@ -338,7 +419,7 @@ class CloudViewModel(context: Context) : ViewModel() {
         install = null
         _state.update { it.copy(installReady = false) }
         val count = directories.install(plan, File(backups, UUID.randomUUID().toString()), ::check)
-        status("文件写入完成：$count 项；恢复备份保留。未执行词库加工或输入法部署")
+        notice("已写入 $count 个文件")
     }
 
     /** User-triggered SAF export only; credentials are never part of this archive. */
@@ -359,7 +440,7 @@ class CloudViewModel(context: Context) : ViewModel() {
                 zip.closeEntry()
             }
         }
-        status("ZIP已导出；取消或失败的导出可能留下不完整文件，请勿使用")
+        notice("ZIP已导出")
     }
 
 
