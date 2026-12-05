@@ -134,7 +134,7 @@ fun CloudScreen(
                     if (!state.tokenSaved) CloudHint("私有仓库上传必须先在连接页设置Token。公开下载不强制配置。")
                     if (state.profile.lastCommit.isNotEmpty()) CloudHint("上次本机记录的仓库提交：${state.profile.lastCommit.take(12)}")
                     CloudAction("拉取该仓库方案到暂存区", enabled && !dirty, viewModel::pullScheme)
-                    CloudHint("App只负责上传／下载文件。是否运行Actions、如何打包和发布Release，均由你在GitHub仓库管理；App不配置、不触发工作流，也不等待发布。")
+                    CloudHint("App只负责上传／下载文件。是否运行Actions、如何打包和发布Release，均由你在GitHub仓库管理；App不配置、不主动调用工作流，也不等待发布。")
                 }
                 state.upload?.let { preview ->
                     CloudPanel("上传预览 · ${preview.branch}") {
