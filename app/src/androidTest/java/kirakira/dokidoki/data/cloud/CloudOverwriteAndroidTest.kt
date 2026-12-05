@@ -123,13 +123,14 @@ class CloudOverwriteAndroidTest {
         @Suppress("DEPRECATION")
         override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
             if (method != "android:createDocument") return super.call(method, arg, extras)
-            val parentUri = requireNotNull(extras?.getParcelable<Uri>("uri"))
+            val values = requireNotNull(extras)
+            val parentUri = requireNotNull(values.getParcelable<Uri>("uri"))
             val parent = resolve(DocumentsContract.getDocumentId(parentUri))
-            val name = requireNotNull(extras.getString(DocumentsContract.Document.COLUMN_DISPLAY_NAME))
+            val name = requireNotNull(values.getString(DocumentsContract.Document.COLUMN_DISPLAY_NAME))
             SafePackage.safeRelativePath(name); require('/' !in name)
             val made = File(parent, name)
             check(!made.exists())
-            if (extras.getString(DocumentsContract.Document.COLUMN_MIME_TYPE) == DocumentsContract.Document.MIME_TYPE_DIR) check(made.mkdir())
+            if (values.getString(DocumentsContract.Document.COLUMN_MIME_TYPE) == DocumentsContract.Document.MIME_TYPE_DIR) check(made.mkdir())
             else check(made.createNewFile())
             return Bundle().apply { putParcelable("uri", DocumentsContract.buildDocumentUriUsingTree(parentUri, id(made))) }
         }
