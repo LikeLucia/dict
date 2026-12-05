@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
@@ -155,14 +154,8 @@ fun CloudScreen(
             CloudBusyLine(state, viewModel)
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("下载任务", modifier = Modifier.weight(1f), color = DictTheme.palette.text, fontWeight = FontWeight.Bold)
-                val batchDownloadText = "批量下载（${state.selectedDownloadIds.size}）"
-                val batchDownloadEnabled = enabled && targetSelected && state.selectedDownloadIds.isNotEmpty()
-                TextButton(batchDownloadText,
-                    modifier = Modifier.semantics(mergeDescendants = true) {
-                        contentDescription = batchDownloadText
-                        if (!batchDownloadEnabled) disabled()
-                    },
-                    enabled = batchDownloadEnabled,
+                TextButton("批量下载（${state.selectedDownloadIds.size}）",
+                    enabled = enabled && targetSelected && state.selectedDownloadIds.isNotEmpty(),
                     colors = ButtonDefaults.textButtonColorsPrimary(), onClick = viewModel::downloadSelectedTasks)
             }
             if (state.profile.downloadTasks.isEmpty()) {

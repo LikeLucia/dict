@@ -368,12 +368,10 @@ class CloudAndroidTest {
         fun field(description: String, value: String) { show(By.desc(description)).text = value }
         fun toggleTask(id: String) { show(By.desc("选择任务:$id")).click(); device.waitForIdle() }
         fun assertButtonDisabled(text: String) {
-            // Find the explicitly merged action node, not an enabled Text child or a platform class alias.
-            val button = show(By.desc(text))
-            if (button.isEnabled) {
-                val hierarchy = java.io.ByteArrayOutputStream().also { device.dumpWindowHierarchy(it) }.toString("UTF-8")
-                throw AssertionError("Button must be disabled: $text; hierarchy=$hierarchy")
-            }
+            // Compose exposes label/role as children; availability belongs to the nearest click receiver.
+            val button = generateSequence(show(By.text(text))) { it.parent }.firstOrNull { it.isClickable }
+            assertNotNull("Button click receiver missing: $text", button)
+            assertFalse("Button must be disabled: $text", button!!.isEnabled)
         }
         fun assertMaskedToken(description: String, expected: String) {
             val actual = show(By.desc(description)).text.orEmpty()
@@ -436,7 +434,7 @@ class CloudAndroidTest {
                 }
                 val second = saved().profile.downloadTasks.last().id
                 show(By.desc("收起任务:$second")).click()
-                assertNotNull(show(By.desc("批量下载（0）")))
+                assertNotNull(show(By.text("批量下载（0）")))
                 assertFalse(device.hasObject(By.text("全选")))
                 assertFalse(device.hasObject(By.text("取消全选")))
                 toggleTask(first); toggleTask(second)
