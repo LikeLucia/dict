@@ -103,7 +103,7 @@ class GitHubProtocolTest {
                     code = if (initialized) 200 else 409
                     body = if (initialized) "{\"object\":{\"type\":\"commit\",\"sha\":\"${if (published) commit else seed}\"}}" else "{\"message\":\"Git Repository is empty.\"}"
                 }
-                path.endsWith("/commits") -> { code = 409; body = "{\"message\":\"Git Repository is empty.\"}" }
+                path == "/repos/owner/repo/commits" -> { code = 409; body = "{\"message\":\"Git Repository is empty.\"}" }
                 path.endsWith("/contents/README.md") -> {
                     initialized = true; code = 201
                     // Contents API is allowed to omit commit.parents; the client must read the Git commit.
