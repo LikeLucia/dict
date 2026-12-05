@@ -38,9 +38,9 @@ class GitHubCloudClient(
         }
     }
 
-    fun releaseAssets(repository: String, tag: String = "latest"): List<RemoteAsset> = guarded {
+    fun releaseAssets(repository: String, tag: String = "latest", latest: Boolean = tag == "latest"): List<RemoteAsset> = guarded {
         val repo = CloudChecks.repository(repository)
-        val endpoint = if (tag == "latest") "latest" else "tags/" + CloudChecks.segment(CloudChecks.ref(tag))
+        val endpoint = if (latest) "latest" else "tags/" + CloudChecks.segment(CloudChecks.ref(tag))
         onProgress("读取GitHub发行资源")
         val json = apiObject("GET", "/repos/$repo/releases/$endpoint")
         val currentCommit = Regex("(?m)^Package-commit: ([0-9a-f]{40})$").find(json.optString("body"))?.groupValues?.get(1)
@@ -63,7 +63,7 @@ class GitHubCloudClient(
     fun repositoryFile(repository: String, ref: String, path: String): RemoteAsset = guarded {
         val repo = CloudChecks.repository(repository)
         val safePath = SafePackage.safeRelativePath(path)
-        val revision = apiObject("GET", "/repos/$repo/commits/" + CloudChecks.segment(CloudChecks.ref(ref))).gitSha()
+        val revision = downloadRevision(repo, ref)
         val endpoint = "/repos/$repo/contents/${CloudChecks.path(safePath)}?ref=$revision"
         val json = apiObject("GET", endpoint)
         if (json.optString("type") != "file") throw CloudException("目标不是普通仓库文件")
@@ -76,7 +76,7 @@ class GitHubCloudClient(
     fun repositoryFiles(repository: String, ref: String, directory: String): Map<String, RemoteAsset> = guarded {
         val repo = CloudChecks.repository(repository)
         val prefix = if (directory.isBlank()) "" else SafePackage.safeRelativePath(directory) + "/"
-        val revision = apiObject("GET", "/repos/$repo/commits/" + CloudChecks.segment(CloudChecks.ref(ref))).gitSha()
+        val revision = downloadRevision(repo, ref)
         val root = apiObject("GET", "/repos/$repo/git/commits/$revision").getJSONObject("tree").gitSha()
         val tree = checkedTree(repo, root, true)
         val result = linkedMapOf<String, RemoteAsset>()
@@ -100,6 +100,29 @@ class GitHubCloudClient(
         if (result.isEmpty()) throw CloudException("目录为空或不存在；请核对分支和目录路径")
         result
     }
+
+    /** Resolve the longest actual ref, never silently discard a slash in branch/tag names. */
+    internal fun resolveRepositoryLink(link: DownloadLink.Repository): GitHubLocation = guarded {
+        val repo = CloudChecks.repository(link.repository)
+        link.explicitRef?.let { return@guarded GitHubLocation(repo, downloadRevision(repo, it), "") }
+        val parts = link.refAndPath
+        val maximum = if (link.directory) parts.size else parts.size - 1
+        for (count in maximum downTo 1) {
+            checkCancelled()
+            val ref = try { CloudChecks.ref(parts.take(count).joinToString("/")) }
+                catch (_: IllegalArgumentException) { continue }
+            val path = parts.drop(count).joinToString("/")
+            if (path.isNotEmpty()) SafePackage.safeRelativePath(path)
+            val response = request("GET", "/repos/$repo/commits/" + CloudChecks.segment(ref), accepted = setOf(200, 404))
+            if (response.status == 404) continue
+            return@guarded GitHubLocation(repo, JSONObject(response.text).gitSha(), path)
+        }
+        throw CloudException("链接中的分支／标签不存在，或没有私有仓库读取权限")
+    }
+
+    private fun downloadRevision(repo: String, ref: String): String =
+        if (Regex("[0-9a-fA-F]{40}").matches(ref)) CloudChecks.commit(ref)
+        else apiObject("GET", "/repos/$repo/commits/" + CloudChecks.segment(CloudChecks.ref(ref))).gitSha()
 
     fun verifyToken(): String = guarded {
         if (accessToken.isEmpty()) throw CloudException("尚未配置Token；公开下载可匿名使用")
