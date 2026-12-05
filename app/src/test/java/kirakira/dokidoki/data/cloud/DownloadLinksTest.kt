@@ -24,9 +24,9 @@ class DownloadLinksTest {
     @Test fun rootAndArchiveLinksKeepDefaultBranchOrTheirExactRef() {
         assertEquals(DownloadLink.Repository("owner/repo", emptyList(), true, "HEAD"),
             DownloadLinks.parse(" https://github.com/Owner/Repo.git/ "))
-        assertEquals(DownloadLink.Repository("owner/repo", emptyList(), true, "feature/sync"),
+        assertEquals(DownloadLink.Repository("owner/repo", emptyList(), true, "refs/heads/feature/sync"),
             DownloadLinks.parse("https://github.com/owner/repo/archive/refs/heads/feature/sync.zip"))
-        assertEquals(DownloadLink.Repository("owner/repo", emptyList(), true, "v1"),
+        assertEquals(DownloadLink.Repository("owner/repo", emptyList(), true, "refs/tags/v1"),
             DownloadLinks.parse("https://github.com/owner/repo/archive/refs/tags/v1.zip"))
     }
 
@@ -34,7 +34,8 @@ class DownloadLinksTest {
         val expected = DownloadLink.Repository("owner/repo", listOf("feature", "sync", "lua", "测试+one.lua"), false)
         for (prefix in listOf("https://github.com/owner/repo/blob/", "https://github.com/owner/repo/raw/",
             "https://raw.githubusercontent.com/owner/repo/", "https://raw.githubusercontent.com/owner/repo/refs/heads/")) {
-            assertEquals(expected, DownloadLinks.parse(prefix + "feature/sync/lua/%E6%B5%8B%E8%AF%95+one.lua#L2"))
+            val routed = if (prefix.endsWith("/refs/heads/")) expected.copy(refNamespace = "refs/heads/") else expected
+            assertEquals(routed, DownloadLinks.parse(prefix + "feature/sync/lua/%E6%B5%8B%E8%AF%95+one.lua#L2"))
         }
         assertEquals(DownloadLink.Repository("owner/repo", listOf("main", "scheme"), true),
             DownloadLinks.parse("https://github.com/owner/repo/tree/main/scheme"))

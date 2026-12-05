@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kirakira.dokidoki.data.cloud.CloudProfile
+import kirakira.dokidoki.data.cloud.DownloadProfileMigration
 import kirakira.dokidoki.data.cloud.CloudUiState
 import kirakira.dokidoki.data.cloud.CloudViewModel
 import kirakira.dokidoki.ui.components.DictCard
@@ -88,6 +89,9 @@ fun CloudScreen(
         when (page) {
             0 -> {
                 CloudPanel("下载链接") {
+                    if (draft.legacyDownload.isNotEmpty()) {
+                        CloudHint("旧版未保存来源选择，已保留参数：${DownloadProfileMigration.description(draft.legacyDownload)}。请粘贴完整链接后保存，不会自动猜成其他来源。")
+                    }
                     CloudField("粘贴GitHub或公开HTTPS下载链接", draft.downloadUrl, enabled) { draft = draft.copy(downloadUrl = it) }
                     CloudField("直链保存文件名（选填，默认沿用链接文件名）", draft.fileName, enabled) { draft = draft.copy(fileName = it) }
                     CloudHint("无需选择来源：自动识别Release页面／附件、仓库文件／目录、raw、ZIP或其他HTTPS直链。Release页面读取附件供选择，ZIP按实际内容自动安全解压。")

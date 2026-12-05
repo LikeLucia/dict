@@ -141,9 +141,10 @@ class CloudViewModel(context: Context) : ViewModel() {
 
     fun saveProfile(profile: CloudProfile) {
         launchOperation("保存云端配置") {
-            preferences.save(profile, token)
+            val saved = profile.copy(legacyDownload = DownloadProfileMigration.afterEditing(profile.legacyDownload, profile.downloadUrl))
+            preferences.save(saved, token)
             uploadClient = null; uploadFiles = emptyMap(); install = null
-            _state.update { it.copy(profile = profile, upload = null, assets = emptyList(), installReady = false) }
+            _state.update { it.copy(profile = saved, upload = null, assets = emptyList(), installReady = false) }
             status("配置已保存；GitHub API固定为 api.github.com")
         }
     }

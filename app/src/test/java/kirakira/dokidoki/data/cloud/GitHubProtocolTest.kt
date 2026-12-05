@@ -161,6 +161,27 @@ class GitHubProtocolTest {
         assertFalse(update.getBoolean("force"))
     }
 
+    @Test fun qualifiedArchiveAndRawLinksDoNotMixSameNamedBranchesAndTags() {
+        val refs = mutableListOf<String>()
+        val client = GitHubCloudClient().apply {
+            connectionFactory = { url ->
+                refs += url.path
+                if (url.path.endsWith("/commits/refs%2Fheads%2Fsame") || url.path.endsWith("/commits/refs%2Ftags%2Fsame"))
+                    Reply(url, 200, "{\"sha\":\"$seed\"}".toByteArray())
+                else error("Reference namespace was lost")
+            }
+        }
+        for (kind in listOf("heads", "tags")) {
+            val archive = DownloadLinks.parse("https://github.com/owner/repo/archive/refs/$kind/same.zip") as DownloadLink.Repository
+            assertEquals(seed, client.resolveRepositoryLink(archive).branch)
+            val raw = DownloadLinks.parse("https://raw.githubusercontent.com/owner/repo/refs/$kind/same/a.lua") as DownloadLink.Repository
+            assertEquals("a.lua", client.resolveRepositoryLink(raw).directory)
+        }
+        assertEquals(4, refs.size)
+        assertTrue(refs[0].endsWith("refs%2Fheads%2Fsame"))
+        assertTrue(refs[2].endsWith("refs%2Ftags%2Fsame"))
+    }
+
     private fun emptyClient(file: File, cancellationAfterWrite: Boolean = false, branch: String = "main"): Pair<GitHubCloudClient, MutableList<Reply>> {
         var initialized = false
         var published = false

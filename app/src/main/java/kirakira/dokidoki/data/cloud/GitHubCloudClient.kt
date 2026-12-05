@@ -109,7 +109,7 @@ class GitHubCloudClient(
         val maximum = if (link.directory) parts.size else parts.size - 1
         for (count in maximum downTo 1) {
             checkCancelled()
-            val ref = try { CloudChecks.ref(parts.take(count).joinToString("/")) }
+            val ref = try { CloudChecks.ref(link.refNamespace + parts.take(count).joinToString("/")) }
                 catch (_: IllegalArgumentException) { continue }
             val path = parts.drop(count).joinToString("/")
             if (path.isNotEmpty()) SafePackage.safeRelativePath(path)

@@ -9,7 +9,7 @@ internal sealed interface DownloadLink {
     data class Release(val repository: String, val tag: String = "latest", val latest: Boolean = true,
         val assetName: String? = null) : DownloadLink
     data class Repository(val repository: String, val refAndPath: List<String>, val directory: Boolean,
-        val explicitRef: String? = null) : DownloadLink
+        val explicitRef: String? = null, val refNamespace: String = "") : DownloadLink
     data class Direct(val url: String, val fileName: String) : DownloadLink
 }
 
@@ -37,7 +37,7 @@ internal object DownloadLinks {
                 "archive" -> {
                     val archive = if (tail.take(2) in listOf(listOf("refs", "heads"), listOf("refs", "tags"))) tail.drop(2) else tail
                     require(archive.isNotEmpty() && archive.last().endsWith(".zip", true))
-                    DownloadLink.Repository(repo, emptyList(), true, CloudChecks.ref(archive.joinToString("/").dropLast(4)))
+                    DownloadLink.Repository(repo, emptyList(), true, CloudChecks.ref(tail.joinToString("/").dropLast(4)))
                 }
                 "releases" -> release(repo, tail)
                 else -> throw CloudException("该GitHub链接不是仓库、文件／目录、ZIP或Release下载链接")
@@ -49,11 +49,13 @@ internal object DownloadLinks {
     }
 
     private fun repository(repo: String, raw: List<String>, directory: Boolean): DownloadLink.Repository {
-        val tail = if (raw.take(2) in listOf(listOf("refs", "heads"), listOf("refs", "tags"))) raw.drop(2) else raw
+        val qualified = raw.take(2) in listOf(listOf("refs", "heads"), listOf("refs", "tags"))
+        val namespace = if (qualified) raw.take(2).joinToString("/", postfix = "/") else ""
+        val tail = if (qualified) raw.drop(2) else raw
         val parts = tail.flatMap { it.split('/') }
         require(parts.size in (if (directory) 1 else 2)..32)
         SafePackage.safeRelativePath(parts.joinToString("/"))
-        return DownloadLink.Repository(repo, parts, directory)
+        return DownloadLink.Repository(repo, parts, directory, refNamespace = namespace)
     }
 
     private fun release(repo: String, tail: List<String>): DownloadLink.Release = when {
