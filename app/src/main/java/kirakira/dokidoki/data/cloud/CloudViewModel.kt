@@ -394,7 +394,7 @@ class CloudViewModel(context: Context) : ViewModel() {
                         val result = downloadStore.overwrite(Uri.parse(target), downloaded, ::check) { report ->
                             taskProgress(task.id) { it.copy(completedPaths = report.completedPaths,
                                 possiblyIncompletePaths = report.possiblyIncompletePaths, skippedPaths = report.skippedPaths,
-                                createdDirectories = report.createdDirectories) }
+                                createdDirectories = report.createdDirectories, notStartedPaths = report.notStartedPaths) }
                         }
                         taskProgress(task.id) { it.copy(message = "已验证写入 ${result.completedPaths.size} 项 · 保护跳过 ${result.skippedPaths.size} 项；未保留备份") }
                         true

@@ -227,6 +227,7 @@ class CloudOverwriteAndroidTest {
         assertEquals(setOf("default.custom.yaml", "scheme/new.yaml"), result.completedPaths.toSet())
         assertEquals(setOf("user.yaml", "build/test.prism.bin"), result.skippedPaths.toSet())
         assertTrue(result.possiblyIncompletePaths.isEmpty())
+        assertTrue(result.notStartedPaths.isEmpty())
         assertEquals(listOf("scheme"), result.createdDirectories)
         assertEquals("new custom", File(documents, "default.custom.yaml").readText())
         assertEquals("new scheme", File(documents, "scheme/new.yaml").readText())
@@ -253,6 +254,7 @@ class CloudOverwriteAndroidTest {
         }
         assertEquals(listOf("a.yaml"), observed.completedPaths)
         assertEquals(listOf("b.yaml"), observed.possiblyIncompletePaths)
+        assertEquals(listOf("c.yaml"), observed.notStartedPaths)
         assertEquals("new-a", File(documents, "a.yaml").readText())
         assertEquals("", File(documents, "b.yaml").readText())
         assertEquals("original-c.yaml", File(documents, "c.yaml").readText())
@@ -273,6 +275,7 @@ class CloudOverwriteAndroidTest {
         }
         assertTrue(observed.completedPaths.isEmpty())
         assertEquals(listOf("a.yaml"), observed.possiblyIncompletePaths)
+        assertEquals(listOf("b.yaml"), observed.notStartedPaths)
         assertEquals("", File(documents, "a.yaml").readText())
         assertEquals("original-b", File(documents, "b.yaml").readText())
         assertEquals(listOf("a.yaml"), provider.openedForWrite)

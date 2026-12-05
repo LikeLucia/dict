@@ -171,6 +171,7 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         val possiblyIncompletePaths: List<String> = emptyList(),
         val skippedPaths: List<String> = emptyList(),
         val createdDirectories: List<String> = emptyList(),
+        val notStartedPaths: List<String> = emptyList(),
     )
 
     /** Explicit no-backup path. Never calls install(), deletes, restores, or retries a write. */
@@ -182,7 +183,8 @@ internal class CloudDirectoryStore(private val resolver: ContentResolver) {
         val uncertain = linkedSetOf<String>()
         val madeDirectories = mutableListOf<String>()
         val skipped = (files.keys - accepted.keys).sorted()
-        fun report() = OverwriteResult(completed.toList(), uncertain.toList(), skipped, madeDirectories.toList())
+        fun report() = OverwriteResult(completed.toList(), uncertain.toList(), skipped, madeDirectories.toList(),
+            accepted.keys.filter { it !in completed && it !in uncertain })
         fun publish() { onProgress(report()) }
         publish()
         val before = inventory(tree, false, check)

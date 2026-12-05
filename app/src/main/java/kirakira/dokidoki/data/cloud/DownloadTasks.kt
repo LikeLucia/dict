@@ -75,6 +75,7 @@ data class DownloadTaskProgress(
     val possiblyIncompletePaths: List<String> = emptyList(),
     val skippedPaths: List<String> = emptyList(),
     val createdDirectories: List<String> = emptyList(),
+    val notStartedPaths: List<String> = emptyList(),
 )
 
 /** Execute in saved list order. Stop once; never replay an uncertain or completed operation. */

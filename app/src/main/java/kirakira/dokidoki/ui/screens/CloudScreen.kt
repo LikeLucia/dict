@@ -348,6 +348,7 @@ private fun DownloadWriteDetails(progress: DownloadTaskProgress) {
     if (progress.possiblyIncompletePaths.isNotEmpty()) CloudHint("已写入的文件不会撤销；可能未完整写入的文件请人工核对，勿盲目重试。")
     DownloadResultPaths("已验证写入", progress.completedPaths)
     DownloadResultPaths("可能未完整写入", progress.possiblyIncompletePaths)
+    DownloadResultPaths("未开始写入", progress.notStartedPaths)
     DownloadResultPaths("已保护并跳过", progress.skippedPaths)
     DownloadResultPaths("已创建目录", progress.createdDirectories)
 }
