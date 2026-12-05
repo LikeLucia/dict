@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -59,9 +61,9 @@ import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.utils.SinkFeedback
 
 @Composable
 fun CloudScreen(
@@ -129,19 +131,15 @@ fun CloudScreen(
             })
         },
     ) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
         key(selectedPage) {
-            CloudPanel(if (selectedPage == 0) "下载 GitHub Token" else "上传 GitHub Token") {
+            CloudPanel("GitHub Token") {
                 CloudField("Token", if (selectedPage == 0) downloadToken else uploadToken,
                     state.configurationLoaded && !state.busy, secret = true,
                     description = if (selectedPage == 0) "下载 Token输入" else "上传 Token输入") { value ->
                     if (selectedPage == 0) { downloadToken = value; viewModel.updateDownloadToken(value) }
                     else { uploadToken = value; viewModel.updateToken(value) }
                 }
-                val saved = if (selectedPage == 0) state.downloadTokenSaved else state.tokenSaved
-                CloudHint(if (state.saving) "正在保存…" else if (saved) "已独立加密保存 · 清空只移除此页 Token"
-                    else if (selectedPage == 0) "仅用于下载；公开下载可留空，不使用上传 Token"
-                    else "仅用于上传；请填写有仓库写权限的 Token")
             }
         }
         if (!state.configurationLoaded && !state.loading) {
@@ -151,23 +149,15 @@ fun CloudScreen(
             CloudPanel("解压路径") {
                 CloudHint(if (targetSelected) directoryLabel(state.profile.targetTree) else "尚未选择文件夹")
                 CloudAction(if (targetSelected) "更改解压路径" else "选择解压路径", enabled) { onPickDirectory(false) }
-                CloudHint("所有任务使用此目录；ZIP 保留包内目录，普通文件直接写入。同名文件直接覆盖，不保留备份，无法恢复；运行数据不会覆盖。")
+                CloudHint("同名文件直接覆盖，不备份、不可恢复；运行数据除外。")
             }
             CloudBusyLine(state, viewModel)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("下载任务", color = DictTheme.palette.text, fontWeight = FontWeight.Bold)
-                    CloudHint("已选 ${state.selectedDownloadIds.size} / ${state.profile.downloadTasks.size} · 按列表顺序执行")
-                }
-                val allSelected = state.profile.downloadTasks.isNotEmpty() &&
-                    state.profile.downloadTasks.all { it.id in state.selectedDownloadIds }
-                TextButton(if (allSelected) "取消全选" else "全选", enabled = enabled && state.profile.downloadTasks.isNotEmpty(),
-                    onClick = { viewModel.setAllDownloadsSelected(!allSelected) })
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("下载任务", modifier = Modifier.weight(1f), color = DictTheme.palette.text, fontWeight = FontWeight.Bold)
+                TextButton("批量下载（${state.selectedDownloadIds.size}）",
+                    enabled = enabled && targetSelected && state.selectedDownloadIds.isNotEmpty(),
+                    colors = ButtonDefaults.textButtonColorsPrimary(), onClick = viewModel::downloadSelectedTasks)
             }
-            TextButton("批量下载（${state.selectedDownloadIds.size}）", modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                enabled = enabled && targetSelected && state.selectedDownloadIds.isNotEmpty(),
-                colors = ButtonDefaults.textButtonColorsPrimary(), onClick = viewModel::downloadSelectedTasks)
-            if (!targetSelected) CloudHint("请先选择统一解压路径，再下载任务。", Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             if (state.profile.downloadTasks.isEmpty()) {
                 CloudHint("点击右上角＋创建任务", Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
             }
@@ -202,14 +192,15 @@ fun CloudScreen(
             }
         } else {
             CloudBusyLine(state, viewModel)
-            CloudPanel("上传") {
+            CloudPanel("Sync") {
                 CloudField("仓库（owner/repo）", draft.repository, enabled) { draft = draft.copy(repository = it) }
                 CloudField("分支（留空使用默认）", draft.branch, enabled) { draft = draft.copy(branch = it) }
                 CloudField("仓库目录", draft.directory, enabled) { draft = draft.copy(directory = it) }
                 CloudAction("选择本地文件夹", enabled) { onPickDirectory(true) }
                 if (state.profile.sourceTree.isNotEmpty()) CloudHint("已选择本地文件夹")
                 if (dirty) CloudAction("保存上传配置", enabled) { viewModel.saveProfile(draft) }
-                CloudAction("上传", enabled && !dirty && state.tokenSaved, viewModel::prepareUpload)
+                TextButton("上传", enabled = enabled && !dirty && state.tokenSaved,
+                    onClick = viewModel::prepareUpload, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
                 if (!state.tokenSaved) CloudHint("请在上方填写有写权限的 Token")
             }
         }
@@ -222,7 +213,7 @@ fun CloudScreen(
                     deleteTarget = null
                     if (expandedTaskId == task.id) expandedTaskId = null
                     viewModel.deleteDownloadTask(task.id)
-                }, modifier = Modifier.weight(1f))
+                }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
             }
         }
     }
@@ -262,10 +253,12 @@ private fun DownloadTaskCard(
 ) {
     val p = DictTheme.palette
     val requester = remember { BringIntoViewRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
+    val sinkFeedback = remember { SinkFeedback() }
     LaunchedEffect(expanded) {
         if (expanded) { withFrameNanos { }; requester.bringIntoView() }
     }
-    DictCard(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+    DictCard(Modifier.fillMaxWidth().padding(horizontal = 24.dp).indication(interactionSource, sinkFeedback)) {
         Column(Modifier.fillMaxWidth().animateContentSize().bringIntoViewRequester(requester).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -275,15 +268,14 @@ private fun DownloadTaskCard(
                     modifier = Modifier.size(44.dp).semantics { contentDescription = "选择任务:${task.id}" },
                     colors = CheckboxDefaults.checkboxColors(checkedBackgroundColor = p.accent, checkedForegroundColor = p.onAccent),
                 )
-                Column(Modifier.weight(1f).clickable(onClick = onToggleExpanded).padding(horizontal = 8.dp)) {
+                Column(Modifier.weight(1f).clickable(
+                    interactionSource = interactionSource, indication = null, onClick = onToggleExpanded,
+                ).semantics { contentDescription = "${if (expanded) "收起任务" else "展开任务"}:${task.id}" }
+                    .padding(horizontal = 8.dp)) {
                     Text(task.displayName, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (task.url.isNotEmpty()) Text(task.url.substringBefore('?'), fontSize = 11.sp, color = p.text2,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onClick = onToggleExpanded) {
-                    Icon(MiuixIcons.Symbol.Edit.toImageVector(), "${if (expanded) "收起任务" else "展开任务"}:${task.id}",
-                        Modifier.size(20.dp), tint = p.text)
                 }
                 IconButton(onClick = { if (enabled) onDelete() }) {
                     Icon(MiuixIcons.Symbol.Delete.toImageVector(), "删除任务:${task.id}", Modifier.size(20.dp), tint = if (enabled) p.text else p.text2)
@@ -302,9 +294,7 @@ private fun DownloadTaskCard(
                 }
             }
             if (expanded) state.downloadProgress[task.id]?.let { DownloadWriteDetails(it) }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                CloudHint(if (expanded) if (state.saving) "正在保存…" else "自动保存" else "展开卡片编辑", Modifier.weight(1f))
-                if (expanded) TextButton("收起", onClick = onToggleExpanded)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 TextButton("下载", enabled = enabled && state.profile.targetTree.isNotEmpty() && task.url.isNotBlank(),
                     onClick = { viewModel.downloadTask(task.id) }, colors = ButtonDefaults.textButtonColorsPrimary())
             }

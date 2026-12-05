@@ -366,6 +366,7 @@ class CloudAndroidTest {
         }
         fun click(text: String) { show(By.text(text)).click(); device.waitForIdle() }
         fun field(description: String, value: String) { show(By.desc(description)).text = value }
+        fun toggleTask(id: String) { show(By.desc("选择任务:$id")).click(); device.waitForIdle() }
         fun assertMaskedToken(description: String, expected: String) {
             val actual = show(By.desc(description)).text.orEmpty()
             assertTrue("Saved token must populate a nonempty masked field", actual.isNotEmpty())
@@ -382,11 +383,16 @@ class CloudAndroidTest {
                 assertFalse(device.hasObject(By.text("连接"))); assertFalse(device.hasObject(By.text("批量添加")))
                 assertFalse(device.hasObject(By.text("操作状态"))); assertFalse(device.hasObject(By.text("恢复与范围")))
                 assertNotNull(show(By.text("解压路径")))
+                assertNotNull(show(By.text("GitHub Token")))
+                assertFalse(device.hasObject(By.text("下载 GitHub Token")))
+                assertFalse(show(By.text("批量下载（0）")).isEnabled)
                 show(By.desc("新增任务")).click()
                 assertFalse(device.hasObject(By.text("编辑下载任务")))
                 field("任务名称", "界面持久化任务")
                 field("任务下载链接", "https://example.com/ui.yaml")
                 field("任务保存文件名", "ui.yaml")
+                assertFalse(device.hasObject(By.text("自动保存")))
+                assertFalse(device.hasObject(By.text("收起")))
                 await("all inline fields saved") {
                     runCatching { saved().profile.downloadTasks.single().let {
                         it.name == "界面持久化任务" && it.url == "https://example.com/ui.yaml" && it.fileName == "ui.yaml"
@@ -422,12 +428,15 @@ class CloudAndroidTest {
                 }
                 val second = saved().profile.downloadTasks.last().id
                 show(By.desc("收起任务:$second")).click()
-                click("全选")
-                await("all selected in list order") { models.single().state.value.selectedDownloadIds == setOf(first, second) }
+                assertNotNull(show(By.text("批量下载（0）")))
+                assertFalse(device.hasObject(By.text("全选")))
+                assertFalse(device.hasObject(By.text("取消全选")))
+                toggleTask(first); toggleTask(second)
+                await("both selected using individual checkboxes") { models.single().state.value.selectedDownloadIds == setOf(first, second) }
                 assertFalse(show(By.text("批量下载（2）")).isEnabled) // No directory: do not start a network request.
-                click("取消全选")
-                await("all deselected") { models.single().state.value.selectedDownloadIds.isEmpty() }
-                show(By.desc("选择任务:$first")).click()
+                toggleTask(first); toggleTask(second)
+                await("all deselected using checkboxes") { models.single().state.value.selectedDownloadIds.isEmpty() }
+                toggleTask(first)
                 await("single checkbox selected") { models.single().state.value.selectedDownloadIds == setOf(first) }
                 show(By.desc("删除任务:$second")).click(); click("删除")
                 await("single deletion persisted") { runCatching { saved().profile.downloadTasks.size == 1 }.getOrDefault(false) }
@@ -443,6 +452,9 @@ class CloudAndroidTest {
                 assertMaskedToken("下载 Token输入", token)
                 assertFalse(file.readText().contains(token))
                 click("上传")
+                assertNotNull(show(By.text("Sync")))
+                assertNotNull(show(By.text("GitHub Token")))
+                assertFalse(device.hasObject(By.text("上传 GitHub Token")))
                 assertNotNull(show(By.text("仓库（owner/repo）")))
                 assertEquals("Download token must never populate upload", "", show(By.desc("上传 Token输入")).text.orEmpty())
                 val replacement = "sample-independent-upload-token"
