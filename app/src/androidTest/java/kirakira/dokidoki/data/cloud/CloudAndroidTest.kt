@@ -136,7 +136,10 @@ class CloudAndroidTest {
 
     @Test fun taskUiSupportsEditingBatchDeletionAndMaskedAutomaticTokenSave() {
         val device = UiDevice.getInstance(instrumentation)
-        fun click(text: String) = requireNotNull(device.wait(Until.findObject(By.text(text)), 10_000)) { "Missing UI: $text" }.click()
+        device.wakeUp()
+        device.executeShellCommand("wm dismiss-keyguard")
+        device.pressHome()
+        device.waitForIdle()
         fun capture(name: String) {
             // connectedAndroidTest may uninstall the target and remove its external-files directory.
             require(name.matches(Regex("cloud-[a-z-]+\\.png")))
@@ -145,6 +148,13 @@ class CloudAndroidTest {
             // UiAutomation uses Runtime.exec, not an interactive shell (no && or redirection).
             val size = device.executeShellCommand("stat -c %s $path").trim().toLongOrNull() ?: 0L
             assertTrue("Missing screenshot $name", size > 0)
+        }
+        fun click(text: String) {
+            val target = device.wait(Until.findObject(By.text(text)), 10_000) ?: run {
+                capture("cloud-failure.png")
+                throw IllegalArgumentException("Missing UI: $text")
+            }
+            target.click()
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { models += ViewModelProvider(it)[CloudViewModel::class.java] }; click("云端")
@@ -156,6 +166,7 @@ class CloudAndroidTest {
             device.findObjects(By.clazz("android.widget.EditText"))[0].text = "界面持久化任务"
             device.findObjects(By.clazz("android.widget.EditText"))[1].text = "https://example.com/ui.yaml"
             device.findObjects(By.clazz("android.widget.EditText"))[2].text = "ui.yaml"
+            await("last task field saved") { runCatching { saved().profile.downloadTasks.first().fileName == "ui.yaml" }.getOrDefault(false) }
             capture("cloud-editor.png")
             device.pressBack(); if (!device.wait(Until.gone(By.text("编辑下载任务")), 1_000)) device.pressBack()
             assertTrue(device.wait(Until.gone(By.text("编辑下载任务")), 5_000))
@@ -164,7 +175,11 @@ class CloudAndroidTest {
                 "https://example.com/ui.yaml\nhttps://example.com/batch-a\nhttps://example.com/batch-b"
             click("添加")
             await("deduplicated batch") { runCatching { saved().profile.downloadTasks.size == 3 }.getOrDefault(false) }
-            device.findObjects(By.desc("删除任务")).last().click(); click("删除")
+            // Persistence completes independently of the overlay exit/recomposition.
+            assertTrue(device.wait(Until.gone(By.text("链接（一行一条）")), 5_000))
+            assertTrue(device.wait(Until.hasObject(By.desc("删除任务")), 5_000))
+            val delete = requireNotNull(device.findObjects(By.desc("删除任务")).lastOrNull())
+            delete.click(); click("删除")
             await("single deletion") { runCatching { saved().profile.downloadTasks.size == 2 }.getOrDefault(false) }
             capture("cloud-downloads.png"); click("连接")
             assertNotNull(device.wait(Until.findObject(By.text("GitHub连接")), 5_000))
